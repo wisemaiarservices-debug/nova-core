@@ -181,3 +181,40 @@ def test_scope_lists_reject_empty_values_after_whitespace_normalization():
             accepted_units=(" ",),
             accepted_evidence_classes=("field_observation",),
         )
+
+
+def test_feature_units_are_trimmed_and_malformed_collections_are_rejected():
+    requirement = FeatureRequirement(
+        metric="soil.moisture",
+        accepted_units=[" % VWC "],
+        accepted_evidence_classes=["field_observation"],
+    )
+    assert requirement.accepted_units == ("% VWC",)
+    feature = AvailableFeature(metric="soil.moisture", unit=" % VWC ", evidence_class="field_observation")
+    assert feature.unit == "% VWC"
+    with pytest.raises(ValidationError, match="accepted units must be an array"):
+        FeatureRequirement(metric="soil.moisture", accepted_units="% VWC", accepted_evidence_classes=("field_observation",))
+    with pytest.raises(ValidationError, match="accepted units cannot contain"):
+        FeatureRequirement(metric="soil.moisture", accepted_units=(" ",), accepted_evidence_classes=("field_observation",))
+    with pytest.raises(ValidationError, match="feature unit"):
+        AvailableFeature(metric="soil.moisture", unit=" ", evidence_class="field_observation")
+
+
+def test_scope_collections_reject_non_arrays_and_non_string_members():
+    with pytest.raises(ValidationError, match="supported_crop_species must be an array"):
+        _model(supported_crop_species="tomato")
+    with pytest.raises(ValidationError, match="supported_crop_species cannot contain"):
+        _model(supported_crop_species=("tomato", 7))
+    with pytest.raises(ValidationError, match="equipment classes must be an array"):
+        _context(equipment_classes="sensor")
+    with pytest.raises(ValidationError, match="equipment classes cannot contain"):
+        _context(equipment_classes=("sensor", None))
+
+
+def test_crop_and_climate_scope_values_are_trimmed():
+    model = _model(supported_crop_species=(" Tomato ",), supported_climate_zones=(" ARID ",))
+    context = _context(crop_species="tomato", climate_zone="arid")
+    result = assess_model_applicability(model, context)
+    assert result.status == "applicable_for_review"
+    assert model.supported_crop_species == ("Tomato",)
+    assert model.supported_climate_zones == ("ARID",)
