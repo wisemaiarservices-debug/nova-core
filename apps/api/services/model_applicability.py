@@ -27,12 +27,34 @@ MAX_SUPPORTED_SCOPE_VALUES = 200
 MAX_CONTEXT_EQUIPMENT_CLASSES = 100
 
 
+def _normalize_string_tuple(value, label: str) -> tuple[str, ...]:
+    """Validate and trim bounded string collections before Pydantic tuple coercion."""
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{label} must be an array of strings")
+    normalized: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{label} cannot contain blank or non-string values")
+        normalized.append(item.strip())
+    return tuple(normalized)
+
+
 class FeatureRequirement(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     metric: str = Field(min_length=1, max_length=120, pattern=r"^[a-z][a-z0-9_.-]*$")
     accepted_units: tuple[str, ...] = Field(min_length=1, max_length=50)
     accepted_evidence_classes: tuple[EvidenceClass, ...] = Field(min_length=1, max_length=7)
+
+    @field_validator("accepted_units", mode="before")
+    @classmethod
+    def normalize_accepted_units(cls, value):
+        return _normalize_string_tuple(value, "accepted units")
+
+    @field_validator("accepted_evidence_classes", mode="before")
+    @classmethod
+    def validate_accepted_evidence_collection(cls, value):
+        return _normalize_string_tuple(value, "accepted evidence classes")
 
     @field_validator("accepted_units")
     @classmethod
@@ -57,6 +79,13 @@ class AvailableFeature(BaseModel):
     unit: str = Field(min_length=1, max_length=48)
     evidence_class: EvidenceClass
 
+    @field_validator("unit", mode="before")
+    @classmethod
+    def normalize_feature_unit(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("feature unit must be a non-empty string")
+        return value.strip()
+
 
 class ModelApplicabilityContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
@@ -76,19 +105,15 @@ class ModelApplicabilityContract(BaseModel):
     lifecycle: Lifecycle = "research"
     validation_record_reference: str | None = Field(default=None, max_length=240)
 
-    @field_validator("supported_crop_species", "supported_climate_zones")
+    @field_validator("supported_crop_species", "supported_climate_zones", mode="before")
     @classmethod
-    def nonempty_scope_values(cls, values: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not value for value in values):
-            raise ValueError("supported scope values must be non-empty")
-        return values
+    def normalize_scope_values(cls, values, info):
+        return _normalize_string_tuple(values, info.field_name)
 
     @field_validator("supported_equipment_classes", mode="before")
     @classmethod
     def normalize_supported_equipment_classes(cls, values):
-        if values is None:
-            return values
-        return tuple(value.strip().casefold() if isinstance(value, str) else value for value in values)
+        return tuple(value.casefold() for value in _normalize_string_tuple(values, "supported equipment classes"))
 
     @model_validator(mode="after")
     def validate_envelope(self) -> "ModelApplicabilityContract":
@@ -147,9 +172,7 @@ class ClientApplicabilityContext(BaseModel):
     @field_validator("equipment_classes", mode="before")
     @classmethod
     def normalize_equipment_classes(cls, values):
-        if values is None:
-            return values
-        return tuple(value.strip().casefold() if isinstance(value, str) else value for value in values)
+        return tuple(value.casefold() for value in _normalize_string_tuple(values, "equipment classes"))
 
     @model_validator(mode="after")
     def unique_available_metrics(self) -> "ClientApplicabilityContext":
