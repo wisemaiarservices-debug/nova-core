@@ -175,7 +175,7 @@ def test_model_and_context_trim_and_normalize_scope_identifiers():
 def test_scope_lists_reject_empty_values_after_whitespace_normalization():
     with pytest.raises(ValidationError, match="cannot contain blank or non-string values"):
         _model(supported_crop_species=("   ",))
-    with pytest.raises(ValidationError, match="accepted units must be non-empty"):
+    with pytest.raises(ValidationError, match="accepted units cannot contain blank or non-string values"):
         FeatureRequirement(
             metric="soil.moisture",
             accepted_units=(" ",),
