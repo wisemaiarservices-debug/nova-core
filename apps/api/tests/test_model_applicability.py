@@ -168,3 +168,34 @@ def test_available_features_require_evidence_reference_and_exact_tenant_site():
     )
     with pytest.raises(ValidationError, match="tenant/site"):
         _context(available_features=(feature,))
+
+
+def test_applicability_scope_values_remain_bounded_and_unique_after_feature_scoping():
+    with pytest.raises(ValidationError, match="supported crop species must be unique"):
+        _model(supported_crop_species=("tomato", "TOMATO"))
+    with pytest.raises(ValidationError):
+        _model(supported_crop_species=tuple(f"crop-{index}" for index in range(201)))
+
+
+def test_context_equipment_classes_match_vendor_neutral_registry_values():
+    result = assess_model_applicability(
+        _model(supported_equipment_classes=("sensor",)),
+        _context(equipment_classes=("SENSOR",)),
+    )
+    assert result.status == "applicable_for_review"
+    with pytest.raises(ValidationError):
+        _context(equipment_classes=("soil_moisture_sensor",))
+
+
+def test_context_area_rejects_oversized_integer_without_overflow():
+    with pytest.raises(ValidationError, match="finite number"):
+        _context(land_area_m2=10**10000)
+
+
+def test_model_and_context_trim_and_normalize_scope_identifiers():
+    model = _model(supported_equipment_classes=(" Sensor ", "WEATHER_STATION"))
+    context = _context(equipment_classes=("SENSOR", " weather_station "))
+    result = assess_model_applicability(model, context)
+    assert result.status == "applicable_for_review"
+    assert model.supported_equipment_classes == ("sensor", "weather_station")
+    assert context.equipment_classes == ("sensor", "weather_station")
