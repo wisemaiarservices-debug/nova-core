@@ -137,3 +137,48 @@ def test_unified_assessment_rejects_cross_tenant_feature_evidence():
                 evidence_reference="foreign-evidence-001",
             ),),
         )
+
+        ),
+    )
+
+
+def test_unified_assessment_rejects_cross_site_feature_evidence():
+    with pytest.raises(ValueError, match="tenant/site"):
+        assess_client_capabilities(
+            configuration(),
+            registry(),
+            model(),
+            domain="agriculture",
+            available_features=(AvailableFeature(
+                tenant_id="tenant-a",
+                site_id="site-other",
+                metric="soil.moisture",
+                unit="%",
+                evidence_class="field_observation",
+                evidence_reference="foreign-site-evidence-001",
+            ),),
+        )
+
+
+def test_client_configuration_rejects_site_from_another_tenant():
+    tenant = TenantProfile(
+        tenant_id="tenant-a", display_name="Example", configuration_version="v1"
+    )
+    site = SiteProfile(
+        site_id="site-a", tenant_id="tenant-other", display_name="Field",
+        configuration_version="v1", timezone="Africa/Tunis",
+    )
+    with pytest.raises(ValueError, match="tenant_id must match"):
+        ClientConfiguration(tenant=tenant, site=site)
+
+
+def test_available_feature_requires_nonblank_evidence_reference():
+    with pytest.raises(ValueError, match="evidence_reference"):
+        AvailableFeature(
+            tenant_id="tenant-a",
+            site_id="site-a",
+            metric="soil.moisture",
+            unit="%",
+            evidence_class="field_observation",
+            evidence_reference="   ",
+        )
