@@ -136,8 +136,9 @@ export async function resolveTrustedEvidence({
   supabaseIssuer, supabaseSubject, accessIssuer, accessSubject,
   expected = {}, now = new Date().toISOString(),
   cryptoProvider = globalThis.crypto,
+  ...unexpected,
 }) {
-  if (!db || typeof db.prepare !== "function" ||
+  if (Object.keys(unexpected).length > 0 || !db || typeof db.prepare !== "function" ||
       !ID.test(tenantId ?? "") || !ID.test(siteId ?? "") ||
       !ID.test(observationId ?? "") || !SUBJECT(principalSubject) ||
       !TEXT(supabaseIssuer, 300) || !SUBJECT(supabaseSubject) ||
