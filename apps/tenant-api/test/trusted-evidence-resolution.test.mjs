@@ -158,6 +158,27 @@ test("abstains when the capability or any latest governance event is not current
   }
 });
 
+test("abstains at retention and rights-window boundaries", async () => {
+  for (const overrides of [
+    { retention_until: now },
+    { rights_effective_from: "2026-11-29T12:00:00.001Z" },
+    { rights_effective_to: now },
+    { evidence_effective_to: now },
+  ]) {
+    const row = await validRow(overrides);
+    const result = await request(dbWith({ results: [row] }));
+    assert.equal(result.ok, false);
+  }
+});
+
+test("abstains when persisted feature scope differs from the model selector", async () => {
+  const row = await validRow({ metric: "air_temperature" });
+  const result = await request(dbWith({ results: [row] }), {
+    expected: { metric: "soil_moisture" },
+  });
+  assert.equal(result.ok, false);
+});
+
 test("does not disclose cross-tenant existence when selector resolves no authorized row", async () => {
   const result = await request(dbWith({ results: [] }));
   assert.deepEqual(result, { ok: false, reason: "evidence_unavailable" });
