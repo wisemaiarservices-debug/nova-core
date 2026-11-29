@@ -1,0 +1,183 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { resolveTrustedEvidence } from "../src/trusted-evidence-resolution.mjs";
+
+const now = "2026-11-29T12:00:00.000Z";
+const pdf = new TextEncoder().encode("%PDF-1.7\nfixture");
+const digest = async bytes => Array.from(new Uint8Array(
+  await webcrypto.subtle.digest("SHA-256", bytes)),
+byte => byte.toString(16).padStart(2, "0")).join("");
+
+function fixture(overrides = {}) {
+  return {
+    observation_id: "observation-1",
+    tenant_id: "tenant-1",
+    site_id: "site-1",
+    source_id: "source-1",
+    capability_id: "capability-1",
+    evidence_document_id: "source-evidence:doc-1",
+    evidence_sha256: null,
+    evidence_reviewed_sha256: null,
+    supporting_evidence_sha256: null,
+    reviewed_evidence_sha256: null,
+    rights_declaration_id: "source-rights:rights-1",
+    declaration_sha256: "b".repeat(64),
+    reviewed_declaration_sha256: "b".repeat(64),
+    permitted_purposes_json: '["analytics","measurement_ingestion","storage"]',
+    restrictions_json: "[]",
+    rights_effective_from: "2026-01-01T00:00:00Z",
+    rights_effective_to: null,
+    evidence_effective_from: null,
+    evidence_effective_to: null,
+    document_bytes: pdf,
+    byte_length: pdf.byteLength,
+    metric: "soil_moisture",
+    value: 0.24,
+    unit: "m3/m3",
+    observed_at: "2026-11-29T10:00:00Z",
+    ingested_at: "2026-11-29T10:01:00Z",
+    verification_status: "verified",
+    retention_until: "2027-11-29T00:00:00Z",
+    quality_flags_json: "[]",
+    source_capability_id: "capability-1",
+    measurement_kind: "measured",
+    acquisition_protocol: "manual-lab",
+    protocol_version: "1.0",
+    sampling_mode: "interval",
+    sampling_interval_seconds: 3600,
+    capability_status: "approved",
+    capability_event_id: "cap-event-1",
+    capability_event_type: "approved",
+    quantity_semantics: "volumetric",
+    allowed_quality_flags_json: "[]",
+    evidence_event_id: "evidence-event-1",
+    evidence_event_type: "verified",
+    rights_event_id: "rights-event-1",
+    rights_event_type: "approved",
+    observation_verification_event_id: "verification-event-1",
+    ...overrides,
+  };
+}
+
+async function validRow(overrides = {}) {
+  const sha = await digest(pdf);
+  return fixture({
+    evidence_sha256: sha,
+    evidence_reviewed_sha256: sha,
+    supporting_evidence_sha256: sha,
+    reviewed_evidence_sha256: sha,
+    ...overrides,
+  });
+}
+
+function request(db, overrides = {}) {
+  return resolveTrustedEvidence({
+    db,
+    tenantId: "tenant-1",
+    siteId: "site-1",
+    observationId: "observation-1",
+    principalSubject: "access-subject-1",
+    supabaseIssuer: "https://supabase.example",
+    supabaseSubject: "supabase-subject-1",
+    accessIssuer: "https://access.example",
+    accessSubject: "access-subject-1",
+    now,
+    cryptoProvider: webcrypto,
+    ...overrides,
+  });
+}
+
+function dbWith(result, capture = {}) {
+  return {
+    prepare(sql) {
+      capture.sql = sql;
+      return {
+        bind(...values) {
+          capture.values = values;
+          return this;
+        },
+        async all() { return result; },
+      };
+    },
+  };
+}
+
+test("resolves only one exact-scope verified observation with current capability, evidence and analytics rights", async () => {
+  const row = await validRow();
+  const capture = {};
+  const result = await request(dbWith({ results: [row] }, capture), {
+    expected: { metric: "soil_moisture", unit: "m3/m3", measurement_kind: "measured" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.purpose, "analytics");
+  assert.equal(result.evidence_sha256, row.evidence_sha256);
+  assert.equal(result.observation_id, "observation-1");
+  assert.equal(result.capability_event_id, "cap-event-1");
+  assert.equal(result.evidence_event_id, "evidence-event-1");
+  assert.equal(result.rights_event_id, "rights-event-1");
+  assert.equal(Object.hasOwn(result, "document_bytes"), false);
+  assert.match(capture.sql, /ORDER BY latest\.rowid DESC/);
+  assert.match(capture.sql, /tenant_identity_link_requests/);
+  assert.match(capture.sql, /tenant_resource_grants/);
+  assert.equal(capture.values[0], "observation-1");
+  assert.equal(capture.values[8], "access-subject-1");
+});
+
+test("abstains when the persisted evidence bytes do not match reviewed digest", async () => {
+  const row = await validRow({ document_bytes: new TextEncoder().encode("%PDF-1.7\nchanged") });
+  const result = await request(dbWith({ results: [row] }));
+  assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
+});
+
+test("abstains when analytics is not explicitly permitted even if model_training is", async () => {
+  const row = await validRow({ permitted_purposes_json: '["model_training","storage"]' });
+  const result = await request(dbWith({ results: [row] }));
+  assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
+});
+
+test("abstains on unstructured rights restrictions rather than guessing their meaning", async () => {
+  const row = await validRow({ restrictions_json: '["no commercial inference"]' });
+  const result = await request(dbWith({ results: [row] }));
+  assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
+});
+
+test("abstains when the capability or any latest governance event is not current", async () => {
+  for (const overrides of [
+    { capability_status: "revoked" },
+    { capability_event_type: "revoked" },
+    { evidence_event_type: "revoked" },
+    { rights_event_type: "revoked" },
+    { verification_status: "unverified" },
+  ]) {
+    const row = await validRow(overrides);
+    const result = await request(dbWith({ results: [row] }));
+    assert.equal(result.ok, false);
+  }
+});
+
+test("does not disclose cross-tenant existence when selector resolves no authorized row", async () => {
+  const result = await request(dbWith({ results: [] }));
+  assert.deepEqual(result, { ok: false, reason: "evidence_unavailable" });
+});
+
+test("fails closed on ambiguous or malformed D1 results", async () => {
+  const row = await validRow();
+  assert.deepEqual(await request(dbWith({ results: [row, row] })),
+    { ok: false, reason: "evidence_unavailable" });
+  assert.deepEqual(await request(dbWith({ rows: [row] })),
+    { ok: false, reason: "evidence_storage_unavailable" });
+});
+
+test("rejects caller-selected purpose, identity substitution and malformed selectors", async () => {
+  const row = await validRow();
+  assert.deepEqual(await request(dbWith({ results: [row] }), {
+    purpose: "model_training",
+  }), { ok: false, reason: "evidence_scope_mismatch" });
+  assert.deepEqual(await request(dbWith({ results: [row] }), {
+    accessSubject: "different-subject",
+  }), { ok: false, reason: "evidence_scope_mismatch" });
+  assert.deepEqual(await request(dbWith({ results: [row] }), {
+    expected: { purpose: "model_training" },
+  }), { ok: false, reason: "evidence_scope_mismatch" });
+});
