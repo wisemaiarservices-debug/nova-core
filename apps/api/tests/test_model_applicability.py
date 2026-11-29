@@ -199,3 +199,15 @@ def test_model_and_context_trim_and_normalize_scope_identifiers():
     assert result.status == "applicable_for_review"
     assert model.supported_equipment_classes == ("sensor", "weather_station")
     assert context.equipment_classes == ("sensor", "weather_station")
+
+
+
+def test_scope_lists_reject_empty_values_after_whitespace_normalization():
+    with pytest.raises(ValidationError, match="supported scope values must be non-empty"):
+        _model(supported_crop_species=("   ",))
+    with pytest.raises(ValidationError, match="accepted units must be non-empty"):
+        FeatureRequirement(
+            metric="soil.moisture",
+            accepted_units=(" ",),
+            accepted_evidence_classes=("field_observation",),
+        )
