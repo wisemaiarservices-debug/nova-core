@@ -48,9 +48,12 @@ def _context(**overrides):
         "equipment_classes": ("sensor", "weather_station"),
         "available_features": (
             AvailableFeature(
+                tenant_id="tenant-1",
+                site_id="site-1",
                 metric="soil.moisture",
                 unit="% VWC",
                 evidence_class="field_observation",
+                evidence_reference="field-observation-001",
             ),
         ),
     }
@@ -99,9 +102,12 @@ def test_missing_features_and_wrong_units_or_evidence_abstain():
         _model(),
         _context(available_features=(
             AvailableFeature(
+                tenant_id="tenant-1",
+                site_id="site-1",
                 metric="soil.moisture",
                 unit="fraction",
                 evidence_class="satellite_derived",
+                evidence_reference="satellite-input-001",
             ),
         )),
     )
@@ -129,7 +135,7 @@ def test_invalid_scope_and_area_ranges_are_rejected():
 
 
 def test_duplicate_context_features_and_nonfinite_area_are_rejected():
-    feature = AvailableFeature(metric="soil.moisture", unit="% VWC", evidence_class="field_observation")
+    feature = AvailableFeature(tenant_id="tenant-1", site_id="site-1", metric="soil.moisture", unit="% VWC", evidence_class="field_observation", evidence_reference="field-observation-001")
     with pytest.raises(ValidationError, match="unique"):
         _context(available_features=(feature, feature))
     with pytest.raises(ValidationError):
@@ -143,7 +149,28 @@ def test_restricted_equipment_scope_requires_client_equipment_metadata():
     assert any("equipment classes are required" in reason for reason in result.reasons)
 
 
-def test_applicability_scope_values_are_bounded_and_unique():
+def test_available_features_require_evidence_reference_and_exact_tenant_site():
+    with pytest.raises(ValidationError):
+        AvailableFeature(
+            tenant_id="tenant-1",
+            site_id="site-1",
+            metric="soil.moisture",
+            unit="% VWC",
+            evidence_class="field_observation",
+        )
+    feature = AvailableFeature(
+        tenant_id="tenant-2",
+        site_id="site-1",
+        metric="soil.moisture",
+        unit="% VWC",
+        evidence_class="field_observation",
+        evidence_reference="field-observation-002",
+    )
+    with pytest.raises(ValidationError, match="tenant/site"):
+        _context(available_features=(feature,))
+
+
+def test_applicability_scope_values_remain_bounded_and_unique_after_feature_scoping():
     with pytest.raises(ValidationError, match="supported crop species must be unique"):
         _model(supported_crop_species=("tomato", "TOMATO"))
     with pytest.raises(ValidationError):
@@ -170,6 +197,9 @@ def test_model_and_context_trim_and_normalize_scope_identifiers():
     context = _context(equipment_classes=("SENSOR", " weather_station "))
     result = assess_model_applicability(model, context)
     assert result.status == "applicable_for_review"
+    assert model.supported_equipment_classes == ("sensor", "weather_station")
+    assert context.equipment_classes == ("sensor", "weather_station")
+
 
 
 def test_scope_lists_reject_empty_values_after_whitespace_normalization():
@@ -190,14 +220,14 @@ def test_feature_units_are_trimmed_and_malformed_collections_are_rejected():
         accepted_evidence_classes=["field_observation"],
     )
     assert requirement.accepted_units == ("% VWC",)
-    feature = AvailableFeature(metric="soil.moisture", unit=" % VWC ", evidence_class="field_observation")
+    feature = AvailableFeature(tenant_id="tenant-1", site_id="site-1", metric="soil.moisture", unit=" % VWC ", evidence_class="field_observation", evidence_reference="field-observation-001")
     assert feature.unit == "% VWC"
     with pytest.raises(ValidationError, match="accepted units must be an array"):
         FeatureRequirement(metric="soil.moisture", accepted_units="% VWC", accepted_evidence_classes=("field_observation",))
     with pytest.raises(ValidationError, match="accepted units cannot contain"):
         FeatureRequirement(metric="soil.moisture", accepted_units=(" ",), accepted_evidence_classes=("field_observation",))
     with pytest.raises(ValidationError, match="feature unit"):
-        AvailableFeature(metric="soil.moisture", unit=" ", evidence_class="field_observation")
+        AvailableFeature(tenant_id="tenant-1", site_id="site-1", metric="soil.moisture", unit=" ", evidence_class="field_observation", evidence_reference="field-observation-002")
 
 
 def test_scope_collections_reject_non_arrays_and_non_string_members():
