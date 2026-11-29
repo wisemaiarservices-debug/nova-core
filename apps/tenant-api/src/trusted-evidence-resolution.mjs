@@ -213,6 +213,7 @@ export async function resolveTrustedEvidence({
         row.evidence_sha256 !== row.evidence_reviewed_sha256 ||
         row.evidence_sha256 !== row.supporting_evidence_sha256 ||
         row.evidence_sha256 !== row.reviewed_evidence_sha256 ||
+        !HEX.test(row.declaration_sha256 ?? "") ||
         row.declaration_sha256 !== row.reviewed_declaration_sha256 ||
         !Number.isInteger(row.byte_length) || row.byte_length < 1 ||
         row.byte_length > 1024 * 1024) return unavailable("evidence_not_current");
