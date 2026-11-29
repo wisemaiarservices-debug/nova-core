@@ -121,9 +121,11 @@ test("resolves only one exact-scope verified observation with current capability
   assert.equal(Object.hasOwn(result, "document_bytes"), false);
   assert.match(capture.sql, /ORDER BY latest\.rowid DESC/);
   assert.match(capture.sql, /tenant_identity_link_requests/);
-  assert.match(capture.sql, /tenant_resource_grants/);
+  assert.match(capture.sql, /tenant_resource_grants og/);
+  assert.match(capture.sql, /og.resource_type=/);
   assert.equal(capture.values[0], "observation-1");
   assert.equal(capture.values[8], "access-subject-1");
+  assert.equal(capture.values[9], "access-subject-1");
 });
 
 test("abstains when the persisted evidence bytes do not match reviewed digest", async () => {
