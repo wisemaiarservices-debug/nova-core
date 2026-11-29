@@ -78,6 +78,7 @@ function request(db, overrides = {}) {
     siteId: "site-1",
     observationId: "observation-1",
     principalSubject: "access-subject-1",
+    requestId: "resolver-request-1",
     supabaseIssuer: "https://supabase.example",
     supabaseSubject: "supabase-subject-1",
     accessIssuer: "https://access.example",
@@ -111,6 +112,7 @@ test("resolves only one exact-scope verified observation with current capability
   });
   assert.equal(result.ok, true);
   assert.equal(result.purpose, "analytics");
+  assert.equal(result.request_id, "resolver-request-1");
   assert.equal(result.evidence_sha256, row.evidence_sha256);
   assert.equal(result.observation_id, "observation-1");
   assert.equal(result.capability_event_id, "cap-event-1");
