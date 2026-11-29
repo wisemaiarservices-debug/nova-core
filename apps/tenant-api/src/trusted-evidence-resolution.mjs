@@ -11,6 +11,14 @@ function unavailable(reason = "evidence_unavailable") {
   return Object.freeze({ ok: false, reason });
 }
 
+function currentWindow(from, to, now) {
+  const instant = Date.parse(now);
+  const start = from === null ? null : Date.parse(from);
+  const end = to === null ? null : Date.parse(to);
+  return (from === null || Number.isFinite(start) && start <= instant) &&
+    (to === null || Number.isFinite(end) && instant < end);
+}
+
 function parseArray(value) {
   if (typeof value !== "string") return null;
   try {
@@ -181,9 +189,17 @@ export async function resolveTrustedEvidence({
     if (!purposes || !purposes.includes(PURPOSE) || !restrictions ||
         restrictions.length !== 0 || !qualityFlags || !allowedFlags ||
         qualityFlags.some(flag => typeof flag !== "string" || !allowedFlags.includes(flag)) ||
+        new Set(qualityFlags).size !== qualityFlags.length ||
         row.capability_status !== "approved" || row.capability_event_type !== "approved" ||
         row.evidence_event_type !== "verified" || row.rights_event_type !== "approved" ||
         row.verification_status !== "verified" ||
+        !Number.isFinite(row.value) ||
+        !currentWindow(row.evidence_effective_from, row.evidence_effective_to, now) ||
+        !currentWindow(row.rights_effective_from, row.rights_effective_to, now) ||
+        !Number.isFinite(Date.parse(row.retention_until)) || Date.parse(row.retention_until) <= Date.parse(now) ||
+        !TEXT(row.observation_verification_event_id, 160) ||
+        !TEXT(row.capability_event_id, 160) || !TEXT(row.evidence_event_id, 160) ||
+        !TEXT(row.rights_event_id, 160) ||
         !HEX.test(row.evidence_sha256 ?? "") ||
         row.evidence_sha256 !== row.evidence_reviewed_sha256 ||
         row.evidence_sha256 !== row.supporting_evidence_sha256 ||
