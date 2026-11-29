@@ -1,5 +1,3 @@
-from datetime import date
-
 import pytest
 
 from apps.api.services.client_configuration import (
