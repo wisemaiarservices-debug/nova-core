@@ -1,0 +1,127 @@
+# Trusted Evidence Resolution Contract V1
+
+Status: engineering contract / not yet implemented
+Date: 2026-11-29
+Related work: observation and evidence enforcement PR #311; client capability assessment PR #436; private tenant gateway stack PRs #375-#377 and private API/D1 stack #378-#390.
+
+## 1. Purpose
+
+Define the server-side boundary that may turn a caller's feature/evidence reference into an evidence-backed model input. A reference supplied by a browser, client adapter, model caller, sensor declaration, or ingestion payload is an identifier only. It is never proof of provenance, verification, authorization, currentness, or data rights.
+
+This contract does not grant model execution, write access, autonomous control, or permission to infer missing measurements.
+
+## 2. Trust boundary
+
+The resolver MUST execute behind the authenticated tenant API, or an equivalent server-side service with the same verified-principal and tenant authorization guarantees. It MUST NOT execute in browser code and MUST NOT expose D1 bindings, service credentials, HMAC keys, Cloudflare Access signing material, or privileged Supabase credentials.
+
+The resolver MUST receive identity from the already verified request context. It MUST NOT accept a subject, tenant, role, issuer, or authorization decision from the request body as authoritative.
+
+The resolver MUST enforce all of the following for every lookup:
+- exactly one active tenant and membership context for the verified subject;
+- active tenant and site;
+- a read grant for the requested site and any requested resource;
+- exact tenant/site/source/observation/capability/evidence joins in storage;
+- verified source registration and compatible site scope;
+- current capability lifecycle state, including approval and absence of later revocation/rejection;
+- current evidence lifecycle state, including verification and absence of later revocation/rejection;
+- current data-rights declaration state and effective window, with no later revocation or expiry;
+- observation's stored source, site, metric, unit, measurement semantics and capability binding match the requested feature.
+
+If any query returns zero rows, multiple ambiguous rows, malformed storage results, stale state, or a failed authorization check, the resolver MUST fail closed. For caller-facing model assessment, return an abstention / unavailable-evidence result without revealing whether another tenant owns the referenced identifier.
+
+## 3. Required resolution input
+
+The caller may provide only a bounded selector:
+- tenant context selected by the authenticated route, not trusted from body;
+- site identifier;
+- observation identifier (preferred) or a bounded evidence/capability selector;
+- expected metric, unit, measurement kind and acquisition protocol where the model feature requires them.
+
+The caller-provided evidence reference is retained only for traceability. It MUST NOT be used as the authorization key or as proof that a document is verified.
+
+The API MUST reject unknown fields, duplicate/ambiguous selectors, blank identifiers, unbounded arrays and unsupported query parameters.
+
+## 4. Required storage joins
+
+A successful resolution must be based on authoritative persisted rows, joined by exact identifiers and tenant scope:
+
+1. Active tenant + active site + verified principal membership + site read grant.
+2. Observation row scoped to that tenant and site, with compatible active asset when present.
+3. Verified source row scoped to the same tenant and compatible site.
+4. Approved source capability row scoped to the same tenant/site/source and matching observation's metric, unit, module, measurement kind, acquisition protocol, protocol version, sampling semantics and quality constraints.
+5. Latest effective capability lifecycle event; the effective state must be approved and not subsequently revoked or rejected. Event ordering must use the canonical persisted sequence/order contract, not caller timestamps.
+6. Evidence document row scoped to the same tenant/site/source, with digest equal to the digest reviewed by its current verification event.
+7. Latest effective evidence lifecycle event; it must be verified and not subsequently revoked or rejected.
+8. Data-rights declaration row scoped to the same tenant/site/source and bound to the exact supporting evidence digest; latest effective rights event must be approved, not revoked/rejected, and the current time must fall within the declaration's effective interval.
+9. Any source capability's evidence/rights references must resolve to those exact persisted records; textual reference equality alone is insufficient.
+
+No record may be joined solely by an untrusted external reference, email, file name, or user-supplied URL.
+
+## 5. Result contract
+
+A successful result is a minimal immutable evidence envelope:
+- tenant_id, site_id, observation_id, source_id, capability_id;
+- evidence_document_id and SHA-256 digest;
+- rights_declaration_id and effective interval;
+- metric, value, unit, observed_at, ingested_at;
+- measurement/acquisition/sampling semantics;
+- quality flags;
+- explicit verification states and lifecycle event identifiers;
+- resolver version and request/audit correlation identifier.
+
+Do not return raw document bytes, signed URLs, personal data, or unrelated tenant metadata to the model layer. Document bytes remain accessible only through the separately authorized evidence-document route, if one exists.
+
+A non-success result MUST be one of a small stable set such as `evidence_unavailable`, `evidence_not_current`, `evidence_scope_mismatch`, or `evidence_storage_unavailable`. Avoid existence leaks across tenants.
+
+## 6. Temporal and replay semantics
+
+- Re-evaluate current capability, evidence and rights state on every new resolution; do not treat a previously resolved envelope as permanently valid.
+- A cached envelope, if ever introduced, must have a short bounded lifetime and be invalidated by lifecycle changes; default V1 behavior is no cache.
+- Revocation and expiry take effect immediately for new model assessments.
+- Historical accepted observations remain immutable and auditable. A previously accepted ingestion retry may return its original idempotent result, but that does not make the observation eligible for a new model assessment after rights or capability revocation.
+- Use the database's canonical event ordering rules. Do not infer latest state from client-provided timestamps.
+
+## 7. Failure and abstention behavior
+
+The resolver MUST abstain when:
+- evidence reference is missing, caller-only, unresolvable or ambiguous;
+- observation is absent, unverified, expired/retained-out, or does not match the capability;
+- source or capability is not currently verified/approved;
+- evidence is not currently verified or its digest differs from the reviewed digest;
+- rights are absent, ineffective, expired, revoked, or bound to another evidence digest;
+- tenant/site/resource grants do not authorize the verified principal;
+- D1/storage is unavailable or returns malformed/incomplete results.
+
+No fallback to public/demo data, stale cache, caller metadata, another tenant, or inferred values is allowed.
+
+## 8. Required tests before implementation approval
+
+Use isolated disposable D1 fixtures with the complete ordered migration chain. Cover:
+- valid same-tenant, same-site observation + approved capability + verified evidence + effective rights;
+- wrong tenant, wrong site, wrong source, wrong metric/unit/protocol and cross-asset mismatch;
+- pending, rejected, revoked and superseded capability states;
+- unverified, rejected, revoked evidence and digest mismatch;
+- missing, pending, expired, revoked and mismatched rights declarations;
+- exact effective-window boundaries and timezone normalization;
+- duplicate rows, malformed D1 result envelopes, storage outage and partial writes;
+- concurrent lifecycle revocation during lookup (define transaction/snapshot behavior);
+- no existence leak for cross-tenant identifiers;
+- historical ingestion retry remains idempotent while subsequent assessment abstains after revocation;
+- no browser credential or privileged binding exposure;
+- regression tests proving client-supplied evidence references never produce a trusted envelope on their own.
+
+## 9. Integration sequence
+
+1. Complete and validate the private tenant API, D1 migration and gateway security dependency stack; do not enable a public gateway.
+2. Implement a read-only resolver module with unit and full-migration D1 integration tests.
+3. Add a tenant API GET route behind the existing verified identity and site-grant checks.
+4. Add an authenticated gateway allowlist entry only after route contract and tests are complete.
+5. Adapt the client capability assessment to consume only the resolver's trusted envelope. Keep its existing side-effect-free behavior and human-review/abstention gates.
+6. Run exact-head CI and Worker smoke; perform a read-only schema/ACL inventory and migration rehearsal against an authorized staging D1 before any remote migration.
+7. Require explicit reviewer approval before provisioning, remote migration, secrets, Access policy, or deployment.
+
+## 10. Current release boundary
+
+This document is a contract, not an implementation claim. PR #311 currently contains the source evidence, rights and observation persistence/enforcement layer; PR #436 contains the client capability assessment layer. Neither fact alone proves this resolver exists.
+
+No remote D1 target, Cloudflare Access application, protected private gateway, or completed identity bootstrap has been verified. Therefore no live evidence-resolution claim, merge authorization, remote migration, or deployment approval follows from this document.
