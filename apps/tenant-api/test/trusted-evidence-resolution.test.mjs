@@ -161,6 +161,12 @@ test("does not disclose cross-tenant existence when selector resolves no authori
   assert.deepEqual(result, { ok: false, reason: "evidence_unavailable" });
 });
 
+test("revalidates exact tenant and resource scope in returned D1 rows", async () => {
+  const row = await validRow({ tenant_id: "tenant-attacker" });
+  const result = await request(dbWith({ results: [row] }));
+  assert.deepEqual(result, { ok: false, reason: "evidence_scope_mismatch" });
+});
+
 test("fails closed on ambiguous or malformed D1 results", async () => {
   const row = await validRow();
   assert.deepEqual(await request(dbWith({ results: [row, row] })),
