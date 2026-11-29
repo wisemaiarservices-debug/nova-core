@@ -144,14 +144,25 @@ WHERE o.id=? AND o.tenant_id=? AND o.site_id=?
 LIMIT 2
 `;
 
-export async function resolveTrustedEvidence({
-  db, tenantId, siteId, observationId, principalSubject, requestId,
-  supabaseIssuer, supabaseSubject, accessIssuer, accessSubject,
-  expected = {}, now = new Date().toISOString(),
-  cryptoProvider = globalThis.crypto,
-  ...unexpected,
-}) {
-  if (Object.keys(unexpected).length > 0 || !db || typeof db.prepare !== "function" ||
+export async function resolveTrustedEvidence(options = {}) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return unavailable("evidence_scope_mismatch");
+  }
+  const allowedKeys = new Set([
+    "db", "tenantId", "siteId", "observationId", "principalSubject", "requestId",
+    "supabaseIssuer", "supabaseSubject", "accessIssuer", "accessSubject",
+    "expected", "now", "cryptoProvider",
+  ]);
+  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
+    return unavailable("evidence_scope_mismatch");
+  }
+  const {
+    db, tenantId, siteId, observationId, principalSubject, requestId,
+    supabaseIssuer, supabaseSubject, accessIssuer, accessSubject,
+    expected = {}, now = new Date().toISOString(),
+    cryptoProvider = globalThis.crypto,
+  } = options;
+  if (!db || typeof db.prepare !== "function" ||
       !ID.test(tenantId ?? "") || !ID.test(siteId ?? "") ||
       !ID.test(observationId ?? "") || !ID.test(requestId ?? "") || !SUBJECT(principalSubject) ||
       !TEXT(supabaseIssuer, 300) || !SUBJECT(supabaseSubject) ||
