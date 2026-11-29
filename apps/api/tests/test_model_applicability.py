@@ -218,3 +218,17 @@ def test_crop_and_climate_scope_values_are_trimmed():
     assert result.status == "applicable_for_review"
     assert model.supported_crop_species == ("Tomato",)
     assert model.supported_climate_zones == ("ARID",)
+
+def test_model_and_client_land_area_envelopes_are_finite_positive_and_bounded():
+    with pytest.raises(ValidationError):
+        _model(minimum_land_area_m2=1_000_000_000_000_001)
+    with pytest.raises(ValidationError):
+        _model(maximum_land_area_m2=1_000_000_000_000_001)
+    with pytest.raises(ValidationError):
+        _context(land_area_m2=1_000_000_000_000_001)
+
+
+@pytest.mark.parametrize("field", ["crop_species", "climate_zone"])
+def test_optional_scope_identifiers_reject_blank_values(field):
+    with pytest.raises(ValidationError):
+        _context(**{field: "   "})
