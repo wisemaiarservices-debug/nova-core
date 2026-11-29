@@ -132,7 +132,7 @@ LIMIT 2
 `;
 
 export async function resolveTrustedEvidence({
-  db, tenantId, siteId, observationId, principalSubject,
+  db, tenantId, siteId, observationId, principalSubject, requestId,
   supabaseIssuer, supabaseSubject, accessIssuer, accessSubject,
   expected = {}, now = new Date().toISOString(),
   cryptoProvider = globalThis.crypto,
@@ -140,7 +140,7 @@ export async function resolveTrustedEvidence({
 }) {
   if (Object.keys(unexpected).length > 0 || !db || typeof db.prepare !== "function" ||
       !ID.test(tenantId ?? "") || !ID.test(siteId ?? "") ||
-      !ID.test(observationId ?? "") || !SUBJECT(principalSubject) ||
+      !ID.test(observationId ?? "") || !ID.test(requestId ?? "") || !SUBJECT(principalSubject) ||
       !TEXT(supabaseIssuer, 300) || !SUBJECT(supabaseSubject) ||
       !TEXT(accessIssuer, 300) || !SUBJECT(accessSubject) ||
       accessSubject !== principalSubject ||
@@ -201,6 +201,7 @@ export async function resolveTrustedEvidence({
       ok: true,
       purpose: PURPOSE,
       resolver_version: RESOLVER_VERSION,
+      request_id: requestId,
       tenant_id: row.tenant_id,
       site_id: row.site_id,
       observation_id: row.observation_id,
