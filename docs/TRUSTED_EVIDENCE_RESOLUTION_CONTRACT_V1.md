@@ -57,6 +57,18 @@ A successful resolution must be based on authoritative persisted rows, joined by
 
 No record may be joined solely by an untrusted external reference, email, file name, or user-supplied URL.
 
+
+### 4.1 Additional persisted-state checks
+
+The current schema makes several distinctions that the resolver must preserve:
+
+- Observation acceptance is not observation verification. Ingestion writes observations with `verification_status='unverified'`; a separate assigned measurement reviewer workflow records `observation_verification_events` and transitions the observation state. A model envelope MUST require the persisted observation state to be `verified` and a matching verification event. A later revoke returns the observation to `unverified`, so subsequent resolution MUST abstain.
+- Source capability, evidence and rights have separate lifecycle authorities. Read the capability's persisted current status and its corresponding append-only lifecycle history; read evidence and rights current states from their append-only event tables. For evidence and rights, migration 0065 explicitly protects monotonically increasing rowid ordering; use that ordering, never timestamps supplied by a caller. Do not invent a shared event-ordering scheme across the three lifecycle systems.
+- Evidence document SHA-256 is stored alongside immutable PDF bytes. Before returning a trusted envelope, the resolver MUST recompute SHA-256 over the stored bytes and compare it with both the document row digest and the digest reviewed by the latest verification event. A matching digest column alone is not a content-integrity check.
+- The rights declaration's nullable `asset_id` must match the capability's asset scope exactly (including NULL), and the observation asset must match that same scope. Tenant/site/source equality alone is insufficient.
+- Rights purposes are explicit. A model-assessment envelope requires the applicable permitted purpose to be present in the persisted declaration (at minimum `analytics` for analytics/inference use). `model_training` is a separate purpose and MUST NOT be inferred from `analytics`, storage, measurement ingestion, or quality assessment. The resolver must receive a fixed server-side purpose from the calling route or service, not a caller-selected purpose that widens rights.
+- The observation's persisted verification state, source verification state, capability state, evidence state and rights state must all be checked in the same bounded read operation or under a documented consistent snapshot. If the D1 access pattern cannot provide that consistency, the resolver must detect a state change and abstain rather than return a mixed-time envelope.
+
 ## 5. Result contract
 
 A successful result is a minimal immutable evidence envelope:
