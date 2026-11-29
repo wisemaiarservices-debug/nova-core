@@ -51,5 +51,5 @@ const state = execute("confirm rejected capability event rowids preserve approve
       WHERE capability_id=${q(capabilityId)} AND event_type='revoked')=0
     THEN 'ok' ELSE 'bad' END AS result
 `);
-assert.match(state, /ok/, "rejected rowid inserts must not persist or revoke capability");
+assert.match(state, /"result"\s*:\s*"ok"/, "rejected rowid inserts must not persist or revoke capability; expected exact SQL result envelope\n" + state);
 console.log("Source capability lifecycle rowid ordering tests passed");
