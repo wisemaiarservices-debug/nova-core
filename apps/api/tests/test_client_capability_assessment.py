@@ -138,9 +138,6 @@ def test_unified_assessment_rejects_cross_tenant_feature_evidence():
             ),),
         )
 
-        ),
-    )
-
 
 def test_unified_assessment_rejects_cross_site_feature_evidence():
     with pytest.raises(ValueError, match="tenant/site"):
