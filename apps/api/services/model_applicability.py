@@ -25,6 +25,7 @@ Lifecycle = Literal["research", "offline_evaluated", "independently_validated"]
 MAX_FEATURE_REQUIREMENTS = 200
 MAX_SUPPORTED_SCOPE_VALUES = 200
 MAX_CONTEXT_EQUIPMENT_CLASSES = 100
+MAX_MODEL_AREA_M2 = 1_000_000_000_000_000.0
 
 
 def _normalize_string_tuple(value, label: str) -> tuple[str, ...]:
@@ -99,8 +100,8 @@ class ModelApplicabilityContract(BaseModel):
     supported_climate_zones: tuple[str, ...] = Field(default=(), max_length=MAX_SUPPORTED_SCOPE_VALUES)
     equipment_scope: Scope = "unknown"
     supported_equipment_classes: tuple[EquipmentClass, ...] = Field(default=(), max_length=MAX_SUPPORTED_SCOPE_VALUES)
-    minimum_land_area_m2: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    maximum_land_area_m2: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    minimum_land_area_m2: float | None = Field(default=None, gt=0, le=MAX_MODEL_AREA_M2, allow_inf_nan=False)
+    maximum_land_area_m2: float | None = Field(default=None, gt=0, le=MAX_MODEL_AREA_M2, allow_inf_nan=False)
     required_features: tuple[FeatureRequirement, ...] = Field(default=(), max_length=MAX_FEATURE_REQUIREMENTS)
     lifecycle: Lifecycle = "research"
     validation_record_reference: str | None = Field(default=None, max_length=240)
@@ -148,9 +149,9 @@ class ClientApplicabilityContext(BaseModel):
     tenant_id: str = Field(min_length=1, max_length=120)
     site_id: str = Field(min_length=1, max_length=120)
     domain: Domain
-    crop_species: str | None = Field(default=None, max_length=120)
-    climate_zone: str | None = Field(default=None, max_length=120)
-    land_area_m2: float | None = Field(default=None, gt=0)
+    crop_species: str | None = Field(default=None, min_length=1, max_length=120)
+    climate_zone: str | None = Field(default=None, min_length=1, max_length=120)
+    land_area_m2: float | None = Field(default=None, gt=0, le=MAX_MODEL_AREA_M2)
     equipment_classes: tuple[EquipmentClass, ...] = Field(default=(), max_length=MAX_CONTEXT_EQUIPMENT_CLASSES)
     available_features: tuple[AvailableFeature, ...] = Field(default=(), max_length=MAX_FEATURE_REQUIREMENTS)
 
