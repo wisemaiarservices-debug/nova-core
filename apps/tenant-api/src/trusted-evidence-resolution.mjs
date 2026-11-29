@@ -126,6 +126,11 @@ WHERE o.id=? AND o.tenant_id=? AND o.site_id=?
         ('tenant_owner','tenant_admin','operator','analyst','viewer','service')
   )
   AND EXISTS (
+    SELECT 1 FROM tenant_resource_grants og
+    WHERE og.tenant_id=o.tenant_id AND og.subject=?
+      AND og.resource_type='observation' AND og.resource_id=o.id AND og.action='read'
+  )
+  AND EXISTS (
     SELECT 1 FROM tenant_identity_link_requests il
     WHERE il.tenant_id=o.tenant_id AND il.status='approved'
       AND il.supabase_issuer=? AND il.supabase_subject=?
@@ -168,7 +173,7 @@ export async function resolveTrustedEvidence({
   try {
     const values = [
       observationId, tenantId, siteId, now, now, now, now, now,
-      principalSubject, supabaseIssuer, supabaseSubject, accessIssuer, accessSubject,
+      principalSubject, principalSubject, supabaseIssuer, supabaseSubject, accessIssuer, accessSubject,
     ];
     for (const key of optional) values.push(expected[key] ?? null, expected[key] ?? null);
     const result = await db.prepare(RESOLUTION_SQL).bind(...values).all();
