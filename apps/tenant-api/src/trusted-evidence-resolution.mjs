@@ -167,6 +167,12 @@ export async function resolveTrustedEvidence({
     if (!result || !Array.isArray(result.results)) return unavailable("evidence_storage_unavailable");
     if (result.results.length !== 1) return unavailable("evidence_unavailable");
     const row = result.results[0];
+    if (row.tenant_id !== tenantId || row.site_id !== siteId ||
+        row.observation_id !== observationId || !TEXT(row.source_id, 160) ||
+        !TEXT(row.capability_id, 160) || !TEXT(row.evidence_document_id, 176) ||
+        !TEXT(row.rights_declaration_id, 174)) {
+      return unavailable("evidence_scope_mismatch");
+    }
 
     const purposes = parseArray(row.permitted_purposes_json);
     const restrictions = parseArray(row.restrictions_json);
