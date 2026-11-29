@@ -182,6 +182,10 @@ export async function resolveTrustedEvidence({
       return unavailable("evidence_scope_mismatch");
     }
 
+    if (optional.some(key => expected[key] !== undefined && row[key] !== expected[key])) {
+      return unavailable("evidence_scope_mismatch");
+    }
+
     const purposes = parseArray(row.permitted_purposes_json);
     const restrictions = parseArray(row.restrictions_json);
     const qualityFlags = parseArray(row.quality_flags_json);
