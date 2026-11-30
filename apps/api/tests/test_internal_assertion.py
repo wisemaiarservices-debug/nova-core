@@ -22,6 +22,7 @@ CLAIMS = {
     "iss": ISSUER,
     "aud": AUDIENCE,
     "sub": "access-user-subject-123",
+    "access_iss": "https://example.cloudflareaccess.com",
     "iat": NOW - 5,
     "exp": NOW + 55,
     "jti": "request-id-00000001",
@@ -62,6 +63,7 @@ def verify(value=None, **overrides):
 def test_valid_assertion_returns_only_verified_stable_identity_and_request_binding():
     result = verify()
     assert result.subject == CLAIMS["sub"]
+    assert result.access_issuer == CLAIMS["access_iss"]
     assert result.jti == CLAIMS["jti"]
     assert result.path == PATH
     assert result.method == "GET"
@@ -76,7 +78,11 @@ def test_signature_tampering_is_rejected():
 
 
 def test_wrong_issuer_and_audience_are_rejected():
-    for key, value in (("iss", "other-gateway"), ("aud", "public-api")):
+    for key, value in (
+        ("iss", "other-gateway"),
+        ("aud", "public-api"),
+        ("access_iss", "https://attacker.example"),
+    ):
         claims = {**CLAIMS, key: value}
         with pytest.raises(InternalAssertionError):
             verify(token(claims))
@@ -131,7 +137,7 @@ def test_duplicate_json_members_are_rejected_in_header_and_claims():
     with pytest.raises(InternalAssertionError):
         verify(f"{duplicate_header}.{payload}.{signature}")
 
-    duplicate_claims = b'{"iss":"nova-core-tenant-gateway","iss":"attacker","aud":"nova-core-private-tenant-api","sub":"subject-a","iat":1799999995,"exp":1800000055,"jti":"request-id-00000001","method":"GET","path":"/api/v1/tenants/tenant-a/sites/site-a"}'
+    duplicate_claims = b'{"iss":"nova-core-tenant-gateway","iss":"attacker","aud":"nova-core-private-tenant-api","sub":"subject-a","access_iss":"https://example.cloudflareaccess.com","iat":1799999995,"exp":1800000055,"jti":"request-id-00000001","method":"GET","path":"/api/v1/tenants/tenant-a/sites/site-a"}'
     with pytest.raises(InternalAssertionError):
         verify(token(raw_payload=duplicate_claims))
 
