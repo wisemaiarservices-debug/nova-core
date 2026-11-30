@@ -21,6 +21,7 @@ MAX_ISSUER_AUDIENCE_LENGTH = 256
 _KID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
 _JTI_RE = re.compile(r"[A-Za-z0-9._~-]{16,128}\Z")
 _SUBJECT_RE = re.compile(r"[^\x00-\x20\x7f]{1,200}\Z")
+_ACCESS_ISSUER_RE = re.compile(r"https://[a-z0-9-]+\.cloudflareaccess\.com\Z")
 _PATH_RE = re.compile(
     r"/api/v1/tenants/[A-Za-z0-9._~-]{1,120}/"
     r"(?:sites|assets|sources|observations|audit-events)/"
@@ -36,6 +37,7 @@ class InternalAssertionError(ValueError):
 @dataclass(frozen=True)
 class VerifiedInternalPrincipal:
     subject: str
+    access_issuer: str
     issuer: str
     audience: str
     issued_at: int
@@ -148,10 +150,11 @@ def verify_internal_assertion(
             raise ValueError("signature mismatch")
 
         claims = _decode_json(segments[1])
-        required = {"iss", "aud", "sub", "iat", "exp", "jti", "method", "path"}
+        required = {"iss", "aud", "sub", "access_iss", "iat", "exp", "jti", "method", "path"}
         if set(claims) != required:
             raise ValueError("unexpected assertion claims")
         issuer, audience, subject = claims["iss"], claims["aud"], claims["sub"]
+        access_issuer = claims["access_iss"]
         issued_at, expires_at = claims["iat"], claims["exp"]
         jti, method, path = claims["jti"], claims["method"], claims["path"]
 
@@ -159,6 +162,8 @@ def verify_internal_assertion(
             raise ValueError("wrong assertion issuer or audience")
         if not isinstance(subject, str) or _SUBJECT_RE.fullmatch(subject) is None:
             raise ValueError("invalid stable subject")
+        if not isinstance(access_issuer, str) or _ACCESS_ISSUER_RE.fullmatch(access_issuer) is None:
+            raise ValueError("invalid verified Access issuer")
         if (
             not _is_integer(issued_at)
             or not _is_integer(expires_at)
@@ -184,6 +189,7 @@ def verify_internal_assertion(
 
         return VerifiedInternalPrincipal(
             subject=subject,
+            access_issuer=access_issuer,
             issuer=issuer,
             audience=audience,
             issued_at=issued_at,
