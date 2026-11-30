@@ -16,6 +16,12 @@ function fixture(overrides = {}) {
     site_id: "site-1",
     source_id: "source-1",
     capability_id: "capability-1",
+    evidence_classification_id: "classification-1",
+    evidence_class: "field_observation",
+    evidence_classification_capability_version: 1,
+    classification_sha256: "c".repeat(64),
+    evidence_classification_event_id: "classification-event-1",
+    evidence_classification_event_type: "approved",
     evidence_document_id: "source-evidence:doc-1",
     evidence_sha256: null,
     evidence_reviewed_sha256: null,
@@ -119,11 +125,21 @@ test("resolves only one exact-scope verified observation with current capability
   assert.equal(result.evidence_sha256, row.evidence_sha256);
   assert.equal(result.observation_id, "observation-1");
   assert.equal(result.capability_event_id, "cap-event-1");
+  assert.equal(result.evidence_classification_id, "classification-1");
+  assert.equal(result.evidence_class, "field_observation");
+  assert.equal(result.evidence_classification_capability_version, 1);
+  assert.equal(result.evidence_classification_sha256, "c".repeat(64));
+  assert.equal(result.evidence_classification_event_id, "classification-event-1");
   assert.equal(result.calibration_required, false);
   assert.equal(result.calibration_id, null);
   assert.equal(result.evidence_event_id, "evidence-event-1");
   assert.equal(result.rights_event_id, "rights-event-1");
   assert.equal(Object.hasOwn(result, "document_bytes"), false);
+  assert.match(capture.sql, /ORDER BY latest\.rowid DESC/);
+  assert.match(capture.sql, /source_capability_evidence_classifications ec/);
+  assert.match(capture.sql, /ec\.asset_id IS c\.asset_id/);
+  assert.match(capture.sql, /ec\.capability_version=c\.version/);
+  assert.match(capture.sql, /source_capability_evidence_classification_events ece/);
   assert.match(capture.sql, /ORDER BY latest\.rowid DESC/);
   assert.match(capture.sql, /tenant_identity_link_requests/);
   assert.match(capture.sql, /ve\.id=\(SELECT latest\.id FROM observation_verification_events latest/);
@@ -275,6 +291,21 @@ test("abstains at retention and rights-window boundaries", async () => {
     const row = await validRow(overrides);
     const result = await request(dbWith({ results: [row] }));
     assert.equal(result.ok, false);
+  }
+});
+
+test("abstains when governed evidence classification is missing, unapproved, malformed or version-mismatched", async () => {
+  for (const overrides of [
+    { evidence_classification_id: null },
+    { evidence_class: "provider_guess" },
+    { evidence_classification_capability_version: 2 },
+    { classification_sha256: "not-a-digest" },
+    { evidence_classification_event_id: null },
+    { evidence_classification_event_type: "revoked" },
+  ]) {
+    const row = await validRow(overrides);
+    const result = await request(dbWith({ results: [row] }));
+    assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
   }
 });
 
