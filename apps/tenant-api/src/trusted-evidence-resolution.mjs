@@ -128,6 +128,7 @@ LEFT JOIN sensor_calibration_verification_events cve ON cve.calibration_id=cal.i
 LEFT JOIN laboratory_report_evidence lab ON c.calibration_required=1
   AND lab.id=cal.certificate_evidence_id
   AND lab.tenant_id=cal.tenant_id AND lab.site_id=cal.site_id
+  AND lab.byte_length BETWEEN 1 AND 1048576
   AND cve.evidence_ref=lab.id
 JOIN source_capability_events ce ON ce.capability_id=c.id
   AND ce.tenant_id=c.tenant_id AND ce.site_id=c.site_id AND ce.source_id=c.source_id
@@ -136,6 +137,7 @@ JOIN source_capability_events ce ON ce.capability_id=c.id
   AND ce.event_type='approved'
 JOIN source_evidence_documents d ON d.id=c.evidence_ref
   AND d.tenant_id=c.tenant_id AND d.site_id=c.site_id AND d.source_id=c.source_id
+  AND d.byte_length BETWEEN 1 AND 1048576
 JOIN source_evidence_events ee ON ee.evidence_id=d.id
   AND ee.tenant_id=d.tenant_id AND ee.site_id=d.site_id AND ee.source_id=d.source_id
   AND ee.id=(SELECT latest.id FROM source_evidence_events latest
