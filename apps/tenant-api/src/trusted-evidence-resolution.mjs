@@ -54,7 +54,12 @@ SELECT
   o.verification_status, o.retention_until, o.quality_flags_json,
   o.source_capability_id, o.measurement_kind, o.acquisition_protocol,
   o.protocol_version, o.sampling_mode, o.sampling_interval_seconds,
-  c.id AS capability_id, c.status AS capability_status, c.quantity_semantics,
+  c.id AS capability_id, c.version AS capability_version,
+  c.status AS capability_status, c.quantity_semantics,
+  ec.id AS evidence_classification_id, ec.evidence_class,
+  ec.capability_version AS evidence_classification_capability_version,
+  ec.classification_sha256, ece.id AS evidence_classification_event_id,
+  ece.event_type AS evidence_classification_event_type,
   c.max_age_seconds, c.max_future_skew_seconds, c.allowed_quality_flags_json,
   c.calibration_required, c.calibration_profile_ref,
   ce.id AS capability_event_id, ce.event_type AS capability_event_type,
@@ -134,6 +139,20 @@ JOIN source_capability_events ce ON ce.capability_id=c.id
   AND ce.id=(SELECT latest.id FROM source_capability_events latest
     WHERE latest.capability_id=c.id ORDER BY latest.rowid DESC LIMIT 1)
   AND ce.event_type='approved'
+JOIN source_capability_evidence_classifications ec ON ec.capability_id=c.id
+  AND ec.tenant_id=c.tenant_id AND ec.site_id=c.site_id
+  AND ec.source_id=c.source_id AND ec.asset_id IS c.asset_id
+  AND ec.capability_version=c.version
+JOIN source_capability_evidence_classification_events ece
+  ON ece.classification_id=ec.id
+  AND ece.tenant_id=ec.tenant_id AND ece.site_id=ec.site_id
+  AND ece.source_id=ec.source_id AND ece.capability_id=ec.capability_id
+  AND ece.capability_version=ec.capability_version
+  AND ece.reviewed_classification_sha256=ec.classification_sha256
+  AND ece.id=(SELECT latest.id
+    FROM source_capability_evidence_classification_events latest
+    WHERE latest.classification_id=ec.id ORDER BY latest.rowid DESC LIMIT 1)
+  AND ece.event_type='approved'
 JOIN source_evidence_documents d ON d.id=c.evidence_ref
   AND d.tenant_id=c.tenant_id AND d.site_id=c.site_id AND d.source_id=c.source_id
 JOIN source_evidence_events ee ON ee.evidence_id=d.id
@@ -298,6 +317,18 @@ export async function resolveTrustedEvidence(options = {}) {
         qualityFlags.some(flag => typeof flag !== "string" || !allowedFlags.includes(flag)) ||
         new Set(qualityFlags).size !== qualityFlags.length ||
         row.capability_status !== "approved" || row.capability_event_type !== "approved" ||
+        !TEXT(row.evidence_classification_id, 160) ||
+        !["field_observation", "provider_observation", "satellite_derived",
+          "reanalysis", "gridded_model_product", "model_estimate",
+          "scenario_simulation"].includes(row.evidence_class) ||
+        !Number.isInteger(row.evidence_classification_capability_version) ||
+        row.evidence_classification_capability_version < 1 ||
+        row.evidence_classification_capability_version > 1000000 ||
+        !Number.isInteger(row.capability_version) ||
+        row.evidence_classification_capability_version !== row.capability_version ||
+        !HEX.test(row.classification_sha256 ?? "") ||
+        !TEXT(row.evidence_classification_event_id, 160) ||
+        row.evidence_classification_event_type !== "approved" ||
         row.evidence_event_type !== "verified" || row.rights_event_type !== "approved" ||
         row.verification_status !== "verified" ||
         !Number.isFinite(row.value) ||
@@ -336,6 +367,11 @@ export async function resolveTrustedEvidence(options = {}) {
       observation_id: row.observation_id,
       source_id: row.source_id,
       capability_id: row.capability_id,
+      evidence_classification_id: row.evidence_classification_id,
+      evidence_class: row.evidence_class,
+      evidence_classification_capability_version: row.evidence_classification_capability_version,
+      evidence_classification_sha256: row.classification_sha256,
+      evidence_classification_event_id: row.evidence_classification_event_id,
       calibration_required: row.calibration_required === 1,
       calibration_profile_ref: row.calibration_required === 1 ? row.calibration_profile_id : null,
       sensor_mapping_id: row.calibration_required === 1 ? row.sensor_mapping_id : null,
