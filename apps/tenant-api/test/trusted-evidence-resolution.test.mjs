@@ -164,17 +164,18 @@ test("requires current exact-scope mapping and calibration for calibration-requi
   const verified = await request(dbWith({ results: [row] }));
   assert.equal(verified.ok, true);
   assert.equal(verified.calibration_required, true);
-  assert.equal(result.calibration_profile_ref, "profile-1");
-  assert.equal(result.sensor_mapping_id, "mapping-1");
-  assert.equal(result.mapping_event_id, "mapping-event-1");
-  assert.equal(result.calibration_id, "calibration-1");
-  assert.equal(result.calibration_event_id, "calibration-event-1");
-  assert.equal(result.calibration_certificate_id, "lab-certificate-1");
-  assert.equal(result.calibration_certificate_sha256, row.calibration_certificate_sha256);
-  assert.equal(result.calibration_valid_until, "2026-12-01T00:00:00Z");
+  assert.equal(verified.calibration_profile_ref, "profile-1");
+  assert.equal(verified.sensor_mapping_id, "mapping-1");
+  assert.equal(verified.mapping_event_id, "mapping-event-1");
+  assert.equal(verified.calibration_id, "calibration-1");
+  assert.equal(verified.calibration_event_id, "calibration-event-1");
+  assert.equal(verified.calibration_certificate_id, "lab-certificate-1");
+  assert.equal(verified.calibration_certificate_sha256, row.calibration_certificate_sha256);
+  assert.equal(verified.calibration_valid_until, "2026-12-01T00:00:00Z");
 });
 
 test("abstains when a required mapping or calibration is missing, revoked, out of window, or expired", async () => {
+  const certificateSha = await digest(pdf);
   const valid = {
     calibration_required: 1,
     calibration_profile_id: "profile-1",
@@ -192,6 +193,7 @@ test("abstains when a required mapping or calibration is missing, revoked, out o
     certificate_evidence_id: "lab-certificate-1",
     calibration_event_evidence_ref: "lab-certificate-1",
     calibration_certificate_id: "lab-certificate-1",
+    calibration_certificate_sha256: certificateSha,
     calibration_certificate_bytes: pdf,
     calibration_certificate_byte_length: pdf.byteLength,
   };
