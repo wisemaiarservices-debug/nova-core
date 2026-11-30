@@ -150,6 +150,18 @@ WHEN NOT EXISTS (
     AND (
       (NEW.event_type='submitted'
         AND NEW.actor_subject=c.created_by_subject
+        AND EXISTS (
+          SELECT 1 FROM tenant_memberships m
+          JOIN tenants t ON t.id=m.tenant_id AND t.status='active'
+          JOIN sites s ON s.tenant_id=m.tenant_id AND s.id=c.site_id AND s.status='active'
+          WHERE m.tenant_id=c.tenant_id AND m.subject=NEW.actor_subject
+            AND m.status='active' AND m.role IN ('tenant_owner','tenant_admin')
+        )
+        AND EXISTS (
+          SELECT 1 FROM tenant_resource_grants g
+          WHERE g.tenant_id=c.tenant_id AND g.subject=NEW.actor_subject
+            AND g.resource_type='site' AND g.resource_id=c.site_id AND g.action='read'
+        )
         AND NOT EXISTS (
           SELECT 1 FROM source_capability_evidence_classification_events e
           WHERE e.classification_id=c.id
@@ -163,6 +175,11 @@ WHEN NOT EXISTS (
             AND m.subject=r.reviewer_subject AND m.status='active'
           WHERE r.tenant_id=c.tenant_id AND r.site_id=c.site_id
             AND r.reviewer_subject=NEW.actor_subject AND r.status='active'
+        )
+        AND EXISTS (
+          SELECT 1 FROM tenant_resource_grants g
+          WHERE g.tenant_id=c.tenant_id AND g.subject=NEW.actor_subject
+            AND g.resource_type='site' AND g.resource_id=c.site_id AND g.action='read'
         )
         AND EXISTS (
           SELECT 1 FROM source_capability_evidence_classification_events e
@@ -181,6 +198,11 @@ WHEN NOT EXISTS (
             AND m.subject=r.reviewer_subject AND m.status='active'
           WHERE r.tenant_id=c.tenant_id AND r.site_id=c.site_id
             AND r.reviewer_subject=NEW.actor_subject AND r.status='active'
+        )
+        AND EXISTS (
+          SELECT 1 FROM tenant_resource_grants g
+          WHERE g.tenant_id=c.tenant_id AND g.subject=NEW.actor_subject
+            AND g.resource_type='site' AND g.resource_id=c.site_id AND g.action='read'
         )
         AND EXISTS (
           SELECT 1 FROM source_capability_evidence_classification_events e
