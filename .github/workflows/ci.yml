@@ -70,6 +70,9 @@ jobs:
       - name: Test source capability lifecycle rowid ordering against local D1
         working-directory: apps/tenant-api
         run: node ./scripts/d1-source-capability-event-rowid-order-tests.mjs
+      - name: Execute trusted evidence resolver against ordered local D1
+        working-directory: apps/tenant-api
+        run: node ./scripts/d1-trusted-evidence-resolution-tests.mjs
       - name: Execute read-only source rights impact inventory against disposable local D1
         working-directory: apps/tenant-api
         run: npx --yes wrangler@4.13.2 d1 execute DB --local --config wrangler.d1-test.toml --persist-to ./.wrangler-d1-test --file ./scripts/read-only-source-rights-impact-inventory.sql
