@@ -109,7 +109,12 @@ test("verifies Access JWT, signs exact tenant path and forwards only through Ser
     assert.equal(captured.method, "GET");
     assert.equal(new URL(captured.url).origin, "https://tenant-api.internal");
     assert.equal(new URL(captured.url).pathname, PATH);
-    assert.match(captured.headers.get("authorization"), /^Bearer /);
+    const assertion = captured.headers.get("authorization").slice("Bearer ".length);
+    const assertionClaims = JSON.parse(
+      Buffer.from(assertion.split(".")[1], "base64url").toString("utf8"),
+    );
+    assert.equal(assertionClaims.sub, "access-subject-123456");
+    assert.equal(assertionClaims.access_iss, `https://${TEAM}`);
     assert.equal(result.headers.get("set-cookie"), null);
     assert.equal(result.headers.get("x-internal-debug"), null);
     assert.equal(result.headers.get("cache-control"), "no-store");
