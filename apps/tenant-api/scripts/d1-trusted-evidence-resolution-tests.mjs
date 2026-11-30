@@ -133,6 +133,29 @@ function seedObservation(id, observedAt, suffix) {
   `);
 }
 
+seedObservation("obs-trusted-resolver-valid", nowIso, "valid");
+seedObservation("obs-trusted-resolver-stale", iso(-400 * 86400000), "stale");
+seedObservation("obs-trusted-resolver-future", iso(3600000), "future");
+
+const diagnostics = {
+  observation: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,verification_status,retention_until,source_capability_id,asset_id,module,metric,unit,measurement_kind,acquisition_protocol,protocol_version,sampling_mode,sampling_interval_seconds FROM observations WHERE id='obs-trusted-resolver-valid'").get(),
+  tenant: sqlite.prepare("SELECT id,status FROM tenants WHERE id='tenant-http-a'").get(),
+  site: sqlite.prepare("SELECT id,tenant_id,status FROM sites WHERE id='site-http-a'").get(),
+  membership: sqlite.prepare("SELECT id,subject,role,status FROM tenant_memberships WHERE tenant_id='tenant-http-a' AND subject='ci-human-subject'").get(),
+  siteGrant: sqlite.prepare("SELECT id FROM tenant_resource_grants WHERE tenant_id='tenant-http-a' AND subject='ci-human-subject' AND resource_type='site' AND resource_id='site-http-a' AND action='read'").get(),
+  observationGrant: sqlite.prepare("SELECT id FROM tenant_resource_grants WHERE tenant_id='tenant-http-a' AND subject='ci-human-subject' AND resource_type='observation' AND resource_id='obs-trusted-resolver-valid' AND action='read'").get(),
+  identityLink: sqlite.prepare("SELECT id,status,tenant_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject FROM tenant_identity_link_requests WHERE id='identity-link-trusted-resolver'").get(),
+  source: sqlite.prepare("SELECT id,tenant_id,site_id,verification_status FROM sources WHERE id='source-http-a'").get(),
+  capability: sqlite.prepare("SELECT id,status,tenant_id,site_id,source_id,asset_id,module,metric,unit,measurement_kind,acquisition_protocol,protocol_version,sampling_mode,interval_seconds,max_age_seconds,max_future_skew_seconds,allowed_quality_flags_json,evidence_ref,data_rights_ref FROM source_capabilities WHERE id='capability-http-a'").get(),
+  capabilityEvent: sqlite.prepare("SELECT id,event_type FROM source_capability_events WHERE capability_id='capability-http-a' ORDER BY rowid DESC LIMIT 1").get(),
+  evidence: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,sha256,byte_length,effective_from,effective_to FROM source_evidence_documents WHERE id='source-evidence:ci-http-a'").get(),
+  evidenceEvent: sqlite.prepare("SELECT id,event_type,reviewed_sha256 FROM source_evidence_events WHERE evidence_id='source-evidence:ci-http-a' ORDER BY rowid DESC LIMIT 1").get(),
+  rights: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,asset_id,supporting_evidence_id,supporting_evidence_sha256,permitted_purposes_json,effective_from,effective_to,declaration_sha256 FROM source_data_rights_declarations WHERE id='source-rights:ci-http-a'").get(),
+  rightsEvent: sqlite.prepare("SELECT id,event_type,reviewed_declaration_sha256,reviewed_evidence_sha256 FROM source_data_rights_events WHERE declaration_id='source-rights:ci-http-a' ORDER BY rowid DESC LIMIT 1").get(),
+  verification: sqlite.prepare("SELECT id,event_type FROM observation_verification_events WHERE observation_id='obs-trusted-resolver-valid' ORDER BY rowid DESC LIMIT 1").get(),
+};
+console.log("Trusted resolver D1 fixture diagnostics:", JSON.stringify(diagnostics));
+
 const base = {
   db: d1(sqlite),
   tenantId: "tenant-http-a",
