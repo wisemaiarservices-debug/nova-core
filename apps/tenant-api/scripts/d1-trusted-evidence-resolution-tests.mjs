@@ -27,8 +27,20 @@ const iso = offset => new Date(now.getTime() + offset).toISOString();
 const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
 
 sqlite.exec(`
-  INSERT INTO tenant_memberships (id,tenant_id,subject,role,status)
-  VALUES ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active');
+  INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES
+    ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active'),
+    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active');
+
+  INSERT INTO observation_reviewers
+    (tenant_id,site_id,reviewer_subject,reviewer_role,status,assigned_by_subject,assignment_evidence_ref)
+  VALUES ('tenant-http-a','site-http-a','ci-trusted-resolver-reviewer','measurement_reviewer',
+    'active','ci-human-subject','fixture:trusted-resolver-reviewer-assignment');
+
+  INSERT INTO observation_reviewer_events
+    (id,tenant_id,site_id,reviewer_subject,reviewer_role,event_type,actor_subject,evidence_ref,request_id)
+  VALUES ('trusted-resolver-reviewer-assigned','tenant-http-a','site-http-a',
+    'ci-trusted-resolver-reviewer','measurement_reviewer','assigned','ci-human-subject',
+    'fixture:trusted-resolver-reviewer-assignment','trusted-resolver-reviewer-assignment');
 
   INSERT INTO tenant_identity_link_challenges
     (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
@@ -86,6 +98,13 @@ function d1(db) {
 
 function seedObservation(id, observedAt, suffix) {
   sqlite.exec(`
+    INSERT INTO audit_events
+      (id,tenant_id,actor_type,actor_id,action,entity_type,entity_id,request_id,details_json)
+    VALUES
+      (${quote("audit-" + suffix)},'tenant-http-a','service','neoagro-ingestion-service',
+       'observation.accepted','observation',${quote(id)},${quote("audit-request-" + suffix)},
+       '{"verification_status":"unverified","fixture":"trusted-evidence-resolver"}');
+
     INSERT INTO observations
       (id,site_id,tenant_id,source_id,module,metric,value,unit,observed_at,
        idempotency_key,verification_status,provenance_json,quality_flags_json,
@@ -102,7 +121,7 @@ function seedObservation(id, observedAt, suffix) {
       (id,tenant_id,site_id,observation_id,reviewer_subject,reviewer_role,event_type,evidence_ref,request_id)
     VALUES
       (${quote("verification-" + suffix)},'tenant-http-a','site-http-a',${quote(id)},
-       'ci-measurement-reviewer','measurement_reviewer','verified',
+       'ci-trusted-resolver-reviewer','measurement_reviewer','verified',
        'fixture:trusted-resolver-verification',${quote("verification-request-" + suffix)});
 
     UPDATE observations SET verification_status='verified' WHERE id=${quote(id)};
@@ -113,10 +132,6 @@ function seedObservation(id, observedAt, suffix) {
       (${quote("grant-" + suffix)},'tenant-http-a','ci-human-subject','observation',${quote(id)},'read');
   `);
 }
-
-seedObservation("obs-trusted-resolver-valid", nowIso, "valid");
-seedObservation("obs-trusted-resolver-stale", iso(-400 * 86400000), "stale");
-seedObservation("obs-trusted-resolver-future", iso(3600000), "future");
 
 const base = {
   db: d1(sqlite),
