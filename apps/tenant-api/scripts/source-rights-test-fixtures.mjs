@@ -72,7 +72,7 @@ export function sourceRightsFixtureSql(fixtureKey) {
        effective_from,effective_to,declaration_sha256,declared_by_subject,request_id)
       VALUES (${q(r)},'tenant-http-a','site-http-a',${q(sourceId)},${assetId === null ? 'NULL' : q(assetId)},${q(e)},${q(d)},
        'Synthetic CI provider','CI tenant controller','license',${q('CI-LICENSE-'+sourceId)},
-       '["measurement_ingestion","storage"]','[]',${q(effectiveFrom)},${q(effectiveTo)},${q(rd)},
+       ${q(fixtureKey === "source-http-a" ? '["measurement_ingestion","storage","analytics"]' : '["measurement_ingestion","storage"]')},'[]',${q(effectiveFrom)},${q(effectiveTo)},${q(rd)},
        ${q(p)},${q(rightsRequest)});`,
     `INSERT INTO source_data_rights_events
       (id,declaration_id,tenant_id,site_id,source_id,actor_subject,event_type,reviewed_declaration_sha256,
