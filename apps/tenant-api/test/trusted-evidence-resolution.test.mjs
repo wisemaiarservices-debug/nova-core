@@ -128,6 +128,8 @@ test("resolves only one exact-scope verified observation with current capability
   assert.match(capture.sql, /tenant_identity_link_requests/);
   assert.match(capture.sql, /ve\.id=\(SELECT latest\.id FROM observation_verification_events latest/);
   assert.match(capture.sql, /tenant_resource_grants og/);
+  assert.match(capture.sql, /d\.byte_length BETWEEN 1 AND 1048576/);
+  assert.match(capture.sql, /lab\.byte_length BETWEEN 1 AND 1048576/);
   assert.match(capture.sql, /LEFT JOIN source_calibration_profiles p/);
   assert.match(capture.sql, /latest\.id FROM sensor_source_mapping_events latest/);
   assert.match(capture.sql, /latest\.id FROM sensor_calibration_verification_events latest/);
@@ -210,6 +212,7 @@ test("abstains when a required mapping or calibration is missing, revoked, out o
     { calibration_event_evidence_ref: "other-certificate" },
     { calibration_certificate_id: null },
     { calibration_certificate_byte_length: 999 },
+    { calibration_certificate_byte_length: 1024 * 1024 + 1 },
     { calibration_certificate_bytes: new TextEncoder().encode("altered certificate") },
     { calibrated_at: "2026-11-29T12:30:00Z" },
     { valid_until: now },
@@ -220,10 +223,15 @@ test("abstains when a required mapping or calibration is missing, revoked, out o
   }
 });
 
-test("abstains when the persisted evidence bytes do not match reviewed digest", async () => {
-  const row = await validRow({ document_bytes: new TextEncoder().encode("%PDF-1.7\nchanged") });
-  const result = await request(dbWith({ results: [row] }));
-  assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
+test("abstains when persisted evidence bytes are altered or exceed the read bound", async () => {
+  for (const overrides of [
+    { document_bytes: new TextEncoder().encode("%PDF-1.7\\nchanged") },
+    { byte_length: 1024 * 1024 + 1 },
+  ]) {
+    const row = await validRow(overrides);
+    const result = await request(dbWith({ results: [row] }));
+    assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
+  }
 });
 
 test("abstains when analytics is not explicitly permitted even if model_training is", async () => {
