@@ -16,6 +16,7 @@ function fixture(overrides = {}) {
     site_id: "site-1",
     source_id: "source-1",
     capability_id: "capability-1",
+    capability_version: 1,
     evidence_classification_id: "classification-1",
     evidence_class: "field_observation",
     evidence_classification_capability_version: 1,
