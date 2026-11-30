@@ -54,7 +54,8 @@ SELECT
   o.verification_status, o.retention_until, o.quality_flags_json,
   o.source_capability_id, o.measurement_kind, o.acquisition_protocol,
   o.protocol_version, o.sampling_mode, o.sampling_interval_seconds,
-  c.id AS capability_id, c.status AS capability_status, c.quantity_semantics,
+  c.id AS capability_id, c.version AS capability_version,
+  c.status AS capability_status, c.quantity_semantics,
   ec.id AS evidence_classification_id, ec.evidence_class,
   ec.capability_version AS evidence_classification_capability_version,
   ec.classification_sha256, ece.id AS evidence_classification_event_id,
@@ -323,6 +324,8 @@ export async function resolveTrustedEvidence(options = {}) {
         !Number.isInteger(row.evidence_classification_capability_version) ||
         row.evidence_classification_capability_version < 1 ||
         row.evidence_classification_capability_version > 1000000 ||
+        !Number.isInteger(row.capability_version) ||
+        row.evidence_classification_capability_version !== row.capability_version ||
         !HEX.test(row.classification_sha256 ?? "") ||
         !TEXT(row.evidence_classification_event_id, 160) ||
         row.evidence_classification_event_type !== "approved" ||
