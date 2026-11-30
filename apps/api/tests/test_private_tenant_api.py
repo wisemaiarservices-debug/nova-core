@@ -34,6 +34,7 @@ def signed_assertion(path=PATH, *, method="GET", subject=SUBJECT, jti="private-r
         "iss": ISSUER,
         "aud": AUDIENCE,
         "sub": subject,
+        "access_iss": "https://example.cloudflareaccess.com",
         "iat": NOW - 5,
         "exp": NOW + 55,
         "jti": jti,

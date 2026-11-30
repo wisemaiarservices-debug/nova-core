@@ -18,7 +18,10 @@ through workers.dev or a public route.
    headers, query parameters or request bodies are rejected.
 4. The signer binds the internal assertion to GET and the exact canonical
    tenant-resource path. It uses a runtime secret binding, a key ID and a
-   maximum 120-second lifetime.
+   maximum 120-second lifetime. The signed assertion carries the original
+   verified Cloudflare Access issuer in a distinct `access_iss` claim as well
+   as the subject; the private API validates and exposes it separately from
+   the internal gateway issuer.
 5. The gateway forwards only the signed GET request over the fixed
    `TENANT_API` Service Binding. It drops query strings and request bodies,
    bounds upstream response size, and returns only a safe JSON response.
@@ -43,5 +46,6 @@ rotation overlap.
 ## Tests
 
 Run `npm test` in this directory. Tests validate token structure, HMAC
-compatibility, unique request IDs, identity input gating, request method/path
-allowlisting, time bounds and configuration failures.
+compatibility, unique request IDs, verified Access issuer/subject propagation,
+identity input gating, request method/path allowlisting, time bounds and
+configuration failures.

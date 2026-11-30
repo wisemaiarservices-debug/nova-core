@@ -222,6 +222,15 @@ function validateSubject(subject) {
   }
 }
 
+function validateAccessIssuer(issuer) {
+  if (
+    typeof issuer !== "string" ||
+    !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer)
+  ) {
+    throw new TypeError("verified Cloudflare Access issuer is invalid");
+  }
+}
+
 /**
  * Verify Cloudflare Access JWT using the fixed team-domain JWKS endpoint.
  * A principal is branded in a module-private WeakSet only after RS256,
@@ -332,7 +341,7 @@ export async function verifyCloudflareAccessJwt(
     throw new TypeError("Cloudflare Access identity claims are invalid");
   }
 
-  const identity = Object.freeze({ subject: claims.sub });
+  const identity = Object.freeze({ issuer, subject: claims.sub });
   verifiedAccessIdentities.add(identity);
   return identity;
 }
@@ -363,6 +372,7 @@ export async function createInternalAssertion({
     throw new TypeError("a verified Access identity is required");
   }
   validateSubject(verifiedAccessIdentity.subject);
+  validateAccessIssuer(verifiedAccessIdentity.issuer);
   if (method !== "GET") {
     throw new TypeError("only read-only GET assertions are supported");
   }
@@ -395,6 +405,7 @@ export async function createInternalAssertion({
     iss: issuer,
     aud: audience,
     sub: verifiedAccessIdentity.subject,
+    access_iss: verifiedAccessIdentity.issuer,
     iat: issuedAt,
     exp: issuedAt + ttlSeconds,
     jti: globalThis.crypto.randomUUID(),
