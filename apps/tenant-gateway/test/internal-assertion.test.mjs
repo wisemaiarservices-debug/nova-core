@@ -105,7 +105,10 @@ async function signerArguments(overrides = {}) {
 
 test("verifies Cloudflare Access RS256 signature and exact issuer/audience before returning identity", async () => {
   const identity = await verifiedIdentity();
-  assert.deepEqual(identity, { subject: "access-subject-123456" });
+  assert.deepEqual(identity, {
+    issuer: ACCESS_ISSUER,
+    subject: "access-subject-123456",
+  });
 });
 
 test("rejects invalid Access signature and mismatched identity claims", async () => {
@@ -183,6 +186,7 @@ test("creates an HS256 assertion compatible with the private API verifier contra
   assert.equal(claims.iss, SIGNING_ISSUER);
   assert.equal(claims.aud, SIGNING_AUDIENCE);
   assert.equal(claims.sub, args.verifiedAccessIdentity.subject);
+  assert.equal(claims.access_iss, ACCESS_ISSUER);
   assert.equal(claims.iat, NOW / 1000);
   assert.equal(claims.exp, NOW / 1000 + 60);
   assert.match(claims.jti, /^[A-Za-z0-9._~-]{16,128}$/);
