@@ -152,15 +152,25 @@ test("requires current exact-scope mapping and calibration for calibration-requi
     valid_until: "2026-12-01T00:00:00Z",
     calibration_event_id: "calibration-event-1",
     calibration_event_type: "verified",
+    certificate_evidence_id: "lab-certificate-1",
+    calibration_event_evidence_ref: "lab-certificate-1",
+    calibration_certificate_id: "lab-certificate-1",
+    calibration_certificate_sha256: null,
+    calibration_certificate_bytes: pdf,
+    calibration_certificate_byte_length: pdf.byteLength,
   });
-  const result = await request(dbWith({ results: [row] }));
-  assert.equal(result.ok, true);
-  assert.equal(result.calibration_required, true);
+  const certificateSha = await digest(pdf);
+  row.calibration_certificate_sha256 = certificateSha;
+  const verified = await request(dbWith({ results: [row] }));
+  assert.equal(verified.ok, true);
+  assert.equal(verified.calibration_required, true);
   assert.equal(result.calibration_profile_ref, "profile-1");
   assert.equal(result.sensor_mapping_id, "mapping-1");
   assert.equal(result.mapping_event_id, "mapping-event-1");
   assert.equal(result.calibration_id, "calibration-1");
   assert.equal(result.calibration_event_id, "calibration-event-1");
+  assert.equal(result.calibration_certificate_id, "lab-certificate-1");
+  assert.equal(result.calibration_certificate_sha256, row.calibration_certificate_sha256);
   assert.equal(result.calibration_valid_until, "2026-12-01T00:00:00Z");
 });
 
@@ -179,6 +189,11 @@ test("abstains when a required mapping or calibration is missing, revoked, out o
     valid_until: "2026-12-01T00:00:00Z",
     calibration_event_id: "calibration-event-1",
     calibration_event_type: "verified",
+    certificate_evidence_id: "lab-certificate-1",
+    calibration_event_evidence_ref: "lab-certificate-1",
+    calibration_certificate_id: "lab-certificate-1",
+    calibration_certificate_bytes: pdf,
+    calibration_certificate_byte_length: pdf.byteLength,
   };
   for (const overrides of [
     { sensor_mapping_id: null },
@@ -189,6 +204,11 @@ test("abstains when a required mapping or calibration is missing, revoked, out o
     { calibration_id: null },
     { calibration_event_id: null },
     { calibration_event_type: "revoked" },
+    { certificate_evidence_id: null },
+    { calibration_event_evidence_ref: "other-certificate" },
+    { calibration_certificate_id: null },
+    { calibration_certificate_byte_length: 999 },
+    { calibration_certificate_bytes: new TextEncoder().encode("altered certificate") },
     { calibrated_at: "2026-11-29T12:30:00Z" },
     { valid_until: now },
   ]) {
