@@ -37,7 +37,10 @@ CREATE TABLE source_capability_evidence_classifications (
   FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT
 );
 
-CREATE UNIQUE INDEX source_capability_evidence_classification_one_per_version
+-- Multiple immutable classifications may exist for one capability version after
+-- rejection/revocation and replacement. The resolver accepts exactly one latest
+-- approved record; concurrent/duplicate approved records yield an ambiguous result.
+CREATE INDEX source_capability_evidence_classification_scope_version
   ON source_capability_evidence_classifications(
     tenant_id,site_id,source_id,COALESCE(asset_id,''),capability_id,capability_version
   );
