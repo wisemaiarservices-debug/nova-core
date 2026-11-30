@@ -84,6 +84,90 @@ sqlite.exec(`
   WHERE id='identity-link-trusted-resolver';
 `);
 
+const classificationDigest = "c".repeat(64);
+const classificationAudit = (id, actor, action, entity, requestId) => {
+  sqlite.prepare(`INSERT INTO audit_events
+    (id,tenant_id,actor_type,actor_id,action,entity_type,entity_id,occurred_at,request_id,details_json)
+    VALUES (?, 'tenant-http-a', 'operator', ?, ?, 'source_capability_evidence_classification',
+      ?, ?, ?, '{}')`).run(id, actor, action, entity, nowIso, requestId);
+};
+function createClassification(id, evidenceClass) {
+  const createRequest = id + "-create-request";
+  const submitRequest = id + "-submit-request";
+  classificationAudit(id + "-create-audit", "ci-human-subject",
+    "source_capability_evidence_classification.created", id, createRequest);
+  sqlite.prepare(`INSERT INTO source_capability_evidence_classifications
+    (id,tenant_id,site_id,source_id,asset_id,capability_id,capability_version,
+     evidence_class,classification_sha256,created_by_subject,request_id)
+    VALUES (?, 'tenant-http-a', 'site-http-a', 'source-http-a', NULL,
+      'capability-http-a', 1, ?, ?, 'ci-human-subject', ?)`)
+    .run(id, evidenceClass, classificationDigest, createRequest);
+  classificationAudit(id + "-submit-audit", "ci-human-subject",
+    "source_capability_evidence_classification.submitted", id, submitRequest);
+  sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
+    (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
+     actor_subject,event_type,reviewed_classification_sha256,request_id)
+    VALUES (?, ?, 'tenant-http-a', 'site-http-a', 'source-http-a',
+      'capability-http-a', 1, 'ci-human-subject', 'submitted', ?, ?)`)
+    .run(id + "-submitted", id, classificationDigest, submitRequest);
+}
+function approveClassification(id) {
+  const requestId = id + "-approve-request";
+  classificationAudit(id + "-approve-audit", "ci-measurement-reviewer",
+    "source_capability_evidence_classification.approved", id, requestId);
+  sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
+    (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
+     actor_subject,event_type,reviewed_classification_sha256,request_id)
+    VALUES (?, ?, 'tenant-http-a', 'site-http-a', 'source-http-a',
+      'capability-http-a', 1, 'ci-measurement-reviewer', 'approved', ?, ?)`)
+    .run(id + "-approved", id, classificationDigest, requestId);
+}
+createClassification("classification-ci-original", "field_observation");
+approveClassification("classification-ci-original");
+
+// A creator cannot approve their own classification, even if an audit row exists.
+createClassification("classification-ci-self-review", "provider_observation");
+const selfReviewRequest = "classification-ci-self-review-approve-request";
+classificationAudit("classification-ci-self-review-approve-audit", "ci-human-subject",
+  "source_capability_evidence_classification.approved",
+  "classification-ci-self-review", selfReviewRequest);
+assert.throws(() => sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
+  (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
+   actor_subject,event_type,reviewed_classification_sha256,request_id)
+  VALUES ('classification-ci-self-review-approved','classification-ci-self-review',
+    'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
+    'ci-human-subject','approved',?,?)`).run(classificationDigest, selfReviewRequest),
+/independent active reviewer/);
+
+// Revocation is terminal for one record; a replacement is a new record and fresh approval.
+const revokeRequest = "classification-ci-original-revoke-request";
+classificationAudit("classification-ci-original-revoke-audit", "ci-measurement-reviewer",
+  "source_capability_evidence_classification.revoked",
+  "classification-ci-original", revokeRequest);
+sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
+  (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
+   actor_subject,event_type,reviewed_classification_sha256,reason,request_id)
+  VALUES ('classification-ci-original-revoked','classification-ci-original',
+    'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
+    'ci-measurement-reviewer','revoked',?,'CI lifecycle replacement test',?)`)
+  .run(classificationDigest, revokeRequest);
+createClassification("classification-ci-replacement", "provider_observation");
+approveClassification("classification-ci-replacement");
+
+// Forward-injected rowids cannot rewrite the latest lifecycle event.
+const injectedRequest = "classification-ci-rowid-injection-request";
+classificationAudit("classification-ci-rowid-injection-audit", "ci-measurement-reviewer",
+  "source_capability_evidence_classification.revoked",
+  "classification-ci-replacement", injectedRequest);
+assert.throws(() => sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
+  (rowid,id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
+   actor_subject,event_type,reviewed_classification_sha256,reason,request_id)
+  VALUES (999,'classification-ci-rowid-injected','classification-ci-replacement',
+    'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
+    'ci-measurement-reviewer','revoked',?,'Injected rowid must fail',?)`)
+  .run(classificationDigest, injectedRequest),
+/classification event rowid must be monotonic/);
+
 function d1(db) {
   return {
     prepare(sql) {
@@ -179,6 +263,10 @@ assert.equal(valid.tenant_id, "tenant-http-a");
 assert.equal(valid.observation_id, "obs-trusted-resolver-valid");
 assert.equal(valid.evidence_document_id, "source-evidence:ci-http-a");
 assert.equal(valid.rights_declaration_id, "source-rights:ci-http-a");
+assert.equal(valid.evidence_classification_id, "classification-ci-replacement");
+assert.equal(valid.evidence_class, "provider_observation");
+assert.equal(valid.evidence_classification_capability_version, 1);
+assert.equal(valid.evidence_classification_event_id, "classification-ci-replacement-approved");
 assert.equal("document_bytes" in valid, false);
 
 const stale = await resolveTrustedEvidence({ ...base, now: iso(2 * 86400000), requestId: "trusted-resolver-stale", observationId: "obs-trusted-resolver-stale" });
