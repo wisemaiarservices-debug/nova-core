@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { webcrypto } from "node:crypto";
+import { resolveTrustedEvidence } from "../src/trusted-evidence-resolution.mjs";
+
+async function findSqliteFiles(root) {
+  const found = [];
+  async function walk(dir) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.isFile() && entry.name.endsWith(".sqlite")) found.push(path);
+    }
+  }
+  await walk(root);
+  return found;
+}
+
+const files = await findSqliteFiles("./.wrangler-d1-test");
+assert.equal(files.length, 1, "expected exactly one disposable local D1 SQLite file");
+const sqlite = new DatabaseSync(files[0]);
+const now = new Date();
+const nowIso = now.toISOString();
+const iso = offset => new Date(now.getTime() + offset).toISOString();
+const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
+
+sqlite.exec(`
+  INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES
+    ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active'),
+    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active');
+
+  INSERT INTO observation_reviewers
+    (tenant_id,site_id,reviewer_subject,reviewer_role,status,assigned_by_subject,assignment_evidence_ref)
+  VALUES ('tenant-http-a','site-http-a','ci-trusted-resolver-reviewer','measurement_reviewer',
+    'active','ci-human-subject','fixture:trusted-resolver-reviewer-assignment');
+
+  INSERT INTO observation_reviewer_events
+    (id,tenant_id,site_id,reviewer_subject,reviewer_role,event_type,actor_subject,evidence_ref,request_id)
+  VALUES ('trusted-resolver-reviewer-assigned','tenant-http-a','site-http-a',
+    'ci-trusted-resolver-reviewer','measurement_reviewer','assigned','ci-human-subject',
+    'fixture:trusted-resolver-reviewer-assignment','trusted-resolver-reviewer-assignment');
+
+  INSERT INTO tenant_identity_link_challenges
+    (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     challenge_sha256,status,created_at,expires_at,consumed_at,request_id)
+  VALUES
+    ('challenge-trusted-resolver','https://supabase.example','supabase-subject-1',
+     'https://nova-ci.cloudflareaccess.com','ci-human-subject',
+     '${"c".repeat(64)}','consumed',${quote(nowIso)},${quote(iso(600000))},${quote(nowIso)},
+     'request-trusted-challenge');
+
+  INSERT INTO tenant_identity_link_requests
+    (id,challenge_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     status,tenant_id,request_id)
+  VALUES
+    ('identity-link-trusted-resolver','challenge-trusted-resolver',
+     'https://supabase.example','supabase-subject-1',
+     'https://nova-ci.cloudflareaccess.com','ci-human-subject',
+     'pending',NULL,'request-trusted-link');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES
+    ('identity-link-trusted-requested','identity-link-trusted-resolver','requested',NULL,'pending',NULL,
+     'https://nova-ci.cloudflareaccess.com','ci-human-subject','CI trusted resolver identity link',
+     'request-trusted-link-event');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES
+    ('identity-link-trusted-approved','identity-link-trusted-resolver','approved','pending','approved','tenant-http-a',
+     'https://nova-ci.cloudflareaccess.com','ci-link-approver','Independent CI owner approval',
+     'request-trusted-link-approval');
+
+  UPDATE tenant_identity_link_requests
+  SET status='approved',tenant_id='tenant-http-a',
+      decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+      decided_by_cloudflare_subject='ci-link-approver',
+      reason='Independent CI owner approval',decided_at=${quote(nowIso)}
+  WHERE id='identity-link-trusted-resolver';
+`);
+
+function d1(db) {
+  return {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async all() { return { results: db.prepare(sql).all(...values) }; },
+      };
+    },
+  };
+}
+
+function seedObservation(id, observedAt, suffix) {
+  sqlite.exec(`
+    INSERT INTO audit_events
+      (id,tenant_id,actor_type,actor_id,action,entity_type,entity_id,request_id,details_json)
+    VALUES
+      (${quote("audit-" + suffix)},'tenant-http-a','service','neoagro-ingestion-service',
+       'observation.accepted','observation',${quote(id)},${quote("audit-request-" + suffix)},
+       '{"verification_status":"unverified","fixture":"trusted-evidence-resolver"}');
+
+    INSERT INTO observations
+      (id,site_id,tenant_id,source_id,module,metric,value,unit,observed_at,
+       idempotency_key,verification_status,provenance_json,quality_flags_json,
+       source_capability_id,measurement_kind,acquisition_protocol,protocol_version,
+       sampling_mode,sampling_interval_seconds,retention_until)
+    VALUES
+      (${quote(id)},'site-http-a','tenant-http-a','source-http-a','neoagro','ec',1.5,'dS/m',
+       ${quote(observedAt)},${quote("trusted-resolver-" + suffix)},'unverified',
+       '{"provider":"synthetic CI fixture","acquisition_method":"manual"}','[]',
+       'capability-http-a','measured','manual-lab','1.0','interval',3600,
+       ${quote(iso(10 * 86400000))});
+
+    INSERT INTO observation_verification_events
+      (id,tenant_id,site_id,observation_id,reviewer_subject,reviewer_role,event_type,evidence_ref,request_id)
+    VALUES
+      (${quote("verification-" + suffix)},'tenant-http-a','site-http-a',${quote(id)},
+       'ci-trusted-resolver-reviewer','measurement_reviewer','verified',
+       'fixture:trusted-resolver-verification',${quote("verification-request-" + suffix)});
+
+    UPDATE observations SET verification_status='verified' WHERE id=${quote(id)};
+
+    INSERT INTO tenant_resource_grants
+      (id,tenant_id,subject,resource_type,resource_id,action)
+    VALUES
+      (${quote("grant-" + suffix)},'tenant-http-a','ci-human-subject','observation',${quote(id)},'read');
+  `);
+}
+
+seedObservation("obs-trusted-resolver-valid", nowIso, "valid");
+seedObservation("obs-trusted-resolver-stale", iso(-364 * 86400000), "stale");
+seedObservation("obs-trusted-resolver-future", iso(240000), "future");
+
+const diagnostics = {
+  observation: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,verification_status,retention_until,source_capability_id,asset_id,module,metric,unit,measurement_kind,acquisition_protocol,protocol_version,sampling_mode,sampling_interval_seconds FROM observations WHERE id='obs-trusted-resolver-valid'").get(),
+  tenant: sqlite.prepare("SELECT id,status FROM tenants WHERE id='tenant-http-a'").get(),
+  site: sqlite.prepare("SELECT id,tenant_id,status FROM sites WHERE id='site-http-a'").get(),
+  membership: sqlite.prepare("SELECT id,subject,role,status FROM tenant_memberships WHERE tenant_id='tenant-http-a' AND subject='ci-human-subject'").get(),
+  siteGrant: sqlite.prepare("SELECT id FROM tenant_resource_grants WHERE tenant_id='tenant-http-a' AND subject='ci-human-subject' AND resource_type='site' AND resource_id='site-http-a' AND action='read'").get(),
+  observationGrant: sqlite.prepare("SELECT id FROM tenant_resource_grants WHERE tenant_id='tenant-http-a' AND subject='ci-human-subject' AND resource_type='observation' AND resource_id='obs-trusted-resolver-valid' AND action='read'").get(),
+  identityLink: sqlite.prepare("SELECT id,status,tenant_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject FROM tenant_identity_link_requests WHERE id='identity-link-trusted-resolver'").get(),
+  source: sqlite.prepare("SELECT id,tenant_id,site_id,verification_status FROM sources WHERE id='source-http-a'").get(),
+  capability: sqlite.prepare("SELECT id,status,tenant_id,site_id,source_id,asset_id,module,metric,unit,measurement_kind,acquisition_protocol,protocol_version,sampling_mode,interval_seconds,max_age_seconds,max_future_skew_seconds,allowed_quality_flags_json,evidence_ref,data_rights_ref FROM source_capabilities WHERE id='capability-http-a'").get(),
+  capabilityEvent: sqlite.prepare("SELECT id,event_type FROM source_capability_events WHERE capability_id='capability-http-a' ORDER BY rowid DESC LIMIT 1").get(),
+  evidence: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,sha256,byte_length,effective_from,effective_to FROM source_evidence_documents WHERE id='source-evidence:ci-http-a'").get(),
+  evidenceEvent: sqlite.prepare("SELECT id,event_type,reviewed_sha256 FROM source_evidence_events WHERE evidence_id='source-evidence:ci-http-a' ORDER BY rowid DESC LIMIT 1").get(),
+  rights: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,asset_id,supporting_evidence_id,supporting_evidence_sha256,permitted_purposes_json,effective_from,effective_to,declaration_sha256 FROM source_data_rights_declarations WHERE id='source-rights:ci-http-a'").get(),
+  rightsEvent: sqlite.prepare("SELECT id,event_type,reviewed_declaration_sha256,reviewed_evidence_sha256 FROM source_data_rights_events WHERE declaration_id='source-rights:ci-http-a' ORDER BY rowid DESC LIMIT 1").get(),
+  verification: sqlite.prepare("SELECT id,event_type FROM observation_verification_events WHERE observation_id='obs-trusted-resolver-valid' ORDER BY rowid DESC LIMIT 1").get(),
+};
+console.log("Trusted resolver D1 fixture diagnostics:", JSON.stringify(diagnostics));
+
+const base = {
+  db: d1(sqlite),
+  tenantId: "tenant-http-a",
+  siteId: "site-http-a",
+  principalSubject: "ci-human-subject",
+  requestId: "trusted-resolver-ci-request",
+  supabaseIssuer: "https://supabase.example",
+  supabaseSubject: "supabase-subject-1",
+  accessIssuer: "https://nova-ci.cloudflareaccess.com",
+  accessSubject: "ci-human-subject",
+  now: nowIso,
+  cryptoProvider: webcrypto,
+  expected: { metric: "ec", unit: "dS/m", measurement_kind: "measured",
+    acquisition_protocol: "manual-lab", protocol_version: "1.0" },
+};
+
+const valid = await resolveTrustedEvidence({ ...base, observationId: "obs-trusted-resolver-valid" });
+assert.equal(valid.ok, true, JSON.stringify(valid));
+assert.equal(valid.purpose, "analytics");
+assert.equal(valid.tenant_id, "tenant-http-a");
+assert.equal(valid.observation_id, "obs-trusted-resolver-valid");
+assert.equal(valid.evidence_document_id, "source-evidence:ci-http-a");
+assert.equal(valid.rights_declaration_id, "source-rights:ci-http-a");
+assert.equal("document_bytes" in valid, false);
+
+const stale = await resolveTrustedEvidence({ ...base, now: iso(2 * 86400000), requestId: "trusted-resolver-stale", observationId: "obs-trusted-resolver-stale" });
+assert.deepEqual(stale, { ok: false, reason: "evidence_not_current" });
+
+const future = await resolveTrustedEvidence({ ...base, now: iso(-120000), requestId: "trusted-resolver-future", observationId: "obs-trusted-resolver-future" });
+assert.deepEqual(future, { ok: false, reason: "evidence_not_current" });
+
+console.log("Trusted evidence resolver executed against the ordered disposable local-D1 SQLite database: exact identity link, membership, site/observation grants, latest verification, approved capability, verified evidence digest, analytics rights, retention and freshness checks passed.");
+sqlite.close();
