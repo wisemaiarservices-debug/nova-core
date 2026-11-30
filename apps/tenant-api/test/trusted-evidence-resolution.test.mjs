@@ -128,6 +128,8 @@ test("resolves only one exact-scope verified observation with current capability
   assert.match(capture.sql, /tenant_identity_link_requests/);
   assert.match(capture.sql, /ve\.id=\(SELECT latest\.id FROM observation_verification_events latest/);
   assert.match(capture.sql, /tenant_resource_grants og/);
+  assert.match(capture.sql, /d\.byte_length BETWEEN 1 AND 1048576/);
+  assert.match(capture.sql, /lab\.byte_length BETWEEN 1 AND 1048576/);
   assert.match(capture.sql, /LEFT JOIN source_calibration_profiles p/);
   assert.match(capture.sql, /latest\.id FROM sensor_source_mapping_events latest/);
   assert.match(capture.sql, /latest\.id FROM sensor_calibration_verification_events latest/);
