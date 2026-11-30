@@ -67,6 +67,7 @@ def b64url(value):
 header = {"alg": "HS256", "typ": "NOVA-Internal-Request", "kid": key_id}
 claims = {
     "iss": issuer, "aud": audience, "sub": subject,
+    "access_iss": "https://example.cloudflareaccess.com",
     "iat": now, "exp": now + 60, "jti": "local-d1-concurrent-replay-0001",
     "method": "GET", "path": path,
 }
