@@ -109,6 +109,9 @@ JOIN source_data_rights_events re ON re.declaration_id=rd.id
   AND re.event_type='approved'
 JOIN observation_verification_events ve ON ve.observation_id=o.id
   AND ve.tenant_id=o.tenant_id AND ve.site_id=o.site_id
+  AND ve.id=(SELECT latest.id FROM observation_verification_events latest
+    WHERE latest.observation_id=o.id AND latest.tenant_id=o.tenant_id
+      AND latest.site_id=o.site_id ORDER BY latest.rowid DESC LIMIT 1)
   AND ve.event_type='verified'
 WHERE o.id=? AND o.tenant_id=? AND o.site_id=?
   AND o.verification_status='verified'
@@ -214,6 +217,11 @@ export async function resolveTrustedEvidence(options = {}) {
         row.evidence_event_type !== "verified" || row.rights_event_type !== "approved" ||
         row.verification_status !== "verified" ||
         !Number.isFinite(row.value) ||
+        !Number.isInteger(row.max_age_seconds) || row.max_age_seconds < 1 ||
+        !Number.isInteger(row.max_future_skew_seconds) || row.max_future_skew_seconds < 0 ||
+        !Number.isFinite(Date.parse(row.observed_at)) ||
+        Date.parse(row.observed_at) < Date.parse(now) - row.max_age_seconds * 1000 ||
+        Date.parse(row.observed_at) > Date.parse(now) + row.max_future_skew_seconds * 1000 ||
         !currentWindow(row.evidence_effective_from, row.evidence_effective_to, now) ||
         !currentWindow(row.rights_effective_from, row.rights_effective_to, now) ||
         !Number.isFinite(Date.parse(row.retention_until)) || Date.parse(row.retention_until) <= Date.parse(now) ||
