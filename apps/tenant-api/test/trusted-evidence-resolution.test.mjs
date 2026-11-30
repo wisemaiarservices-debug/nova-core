@@ -35,8 +35,10 @@ function fixture(overrides = {}) {
     metric: "soil_moisture",
     value: 0.24,
     unit: "m3/m3",
-    observed_at: "2026-11-29T10:00:00Z",
-    ingested_at: "2026-11-29T10:01:00Z",
+    observed_at: "2026-11-29T11:30:00Z",
+    ingested_at: "2026-11-29T11:31:00Z",
+    max_age_seconds: 86400,
+    max_future_skew_seconds: 300,
     verification_status: "verified",
     retention_until: "2027-11-29T00:00:00Z",
     quality_flags_json: "[]",
@@ -121,6 +123,7 @@ test("resolves only one exact-scope verified observation with current capability
   assert.equal(Object.hasOwn(result, "document_bytes"), false);
   assert.match(capture.sql, /ORDER BY latest\.rowid DESC/);
   assert.match(capture.sql, /tenant_identity_link_requests/);
+  assert.match(capture.sql, /ve\.id=\(SELECT latest\.id FROM observation_verification_events latest/);
   assert.match(capture.sql, /tenant_resource_grants og/);
   assert.match(capture.sql, /og.resource_type=/);
   assert.equal(capture.values[0], "observation-1");
@@ -153,6 +156,19 @@ test("abstains when the capability or any latest governance event is not current
     { evidence_event_type: "revoked" },
     { rights_event_type: "revoked" },
     { verification_status: "unverified" },
+  ]) {
+    const row = await validRow(overrides);
+    const result = await request(dbWith({ results: [row] }));
+    assert.equal(result.ok, false);
+  }
+});
+
+test("abstains when observation freshness exceeds capability age or future-skew limits", async () => {
+  for (const overrides of [
+    { observed_at: "2026-11-28T11:59:59Z", max_age_seconds: 60 },
+    { observed_at: "2026-11-29T12:05:01Z", max_future_skew_seconds: 300 },
+    { max_age_seconds: 0 },
+    { max_future_skew_seconds: -1 },
   ]) {
     const row = await validRow(overrides);
     const result = await request(dbWith({ results: [row] }));
