@@ -119,6 +119,8 @@ test("resolves only one exact-scope verified observation with current capability
   assert.equal(result.evidence_sha256, row.evidence_sha256);
   assert.equal(result.observation_id, "observation-1");
   assert.equal(result.capability_event_id, "cap-event-1");
+  assert.equal(result.calibration_required, false);
+  assert.equal(result.calibration_id, null);
   assert.equal(result.evidence_event_id, "evidence-event-1");
   assert.equal(result.rights_event_id, "rights-event-1");
   assert.equal(Object.hasOwn(result, "document_bytes"), false);
@@ -151,7 +153,15 @@ test("requires current exact-scope mapping and calibration for calibration-requi
     calibration_event_id: "calibration-event-1",
     calibration_event_type: "verified",
   });
-  assert.equal((await request(dbWith({ results: [row] }))).ok, true);
+  const result = await request(dbWith({ results: [row] }));
+  assert.equal(result.ok, true);
+  assert.equal(result.calibration_required, true);
+  assert.equal(result.calibration_profile_ref, "profile-1");
+  assert.equal(result.sensor_mapping_id, "mapping-1");
+  assert.equal(result.mapping_event_id, "mapping-event-1");
+  assert.equal(result.calibration_id, "calibration-1");
+  assert.equal(result.calibration_event_id, "calibration-event-1");
+  assert.equal(result.calibration_valid_until, "2026-12-01T00:00:00Z");
 });
 
 test("abstains when a required mapping or calibration is missing, revoked, out of window, or expired", async () => {
