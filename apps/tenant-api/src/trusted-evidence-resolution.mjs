@@ -56,7 +56,14 @@ SELECT
   o.protocol_version, o.sampling_mode, o.sampling_interval_seconds,
   c.id AS capability_id, c.status AS capability_status, c.quantity_semantics,
   c.max_age_seconds, c.max_future_skew_seconds, c.allowed_quality_flags_json,
+  c.calibration_required, c.calibration_profile_ref,
   ce.id AS capability_event_id, ce.event_type AS capability_event_type,
+  p.profile_ref AS calibration_profile_id,
+  m.id AS sensor_mapping_id, m.sensor_id, m.effective_from AS mapping_effective_from,
+  m.effective_to AS mapping_effective_to,
+  me.id AS mapping_event_id, me.event_type AS mapping_event_type,
+  cal.id AS calibration_id, cal.calibrated_at, cal.valid_until,
+  cve.id AS calibration_event_id, cve.event_type AS calibration_event_type,
   d.id AS evidence_document_id, d.sha256 AS evidence_sha256,
   d.document_bytes, d.byte_length, d.effective_from AS evidence_effective_from,
   d.effective_to AS evidence_effective_to,
@@ -85,6 +92,34 @@ JOIN source_capabilities c ON c.id=o.source_capability_id
   AND c.sampling_mode=o.sampling_mode
   AND ((c.sampling_mode='interval' AND c.interval_seconds=o.sampling_interval_seconds)
     OR (c.sampling_mode='event' AND o.sampling_interval_seconds IS NULL))
+LEFT JOIN source_calibration_profiles p ON c.calibration_required=1
+  AND p.profile_ref=c.calibration_profile_ref
+  AND p.tenant_id=c.tenant_id AND p.site_id=c.site_id
+  AND p.asset_id IS c.asset_id AND p.source_id=c.source_id
+  AND p.parameter=c.metric AND p.unit=c.unit
+LEFT JOIN sensor_source_identity_mappings m ON m.id=p.mapping_id
+  AND m.tenant_id=p.tenant_id AND m.site_id=p.site_id
+  AND m.asset_id=p.asset_id AND m.source_id=p.source_id
+  AND m.parameter=p.parameter AND m.unit=p.unit
+LEFT JOIN sensor_source_mapping_events me ON me.mapping_id=m.id
+  AND me.tenant_id=m.tenant_id AND me.site_id=m.site_id
+  AND me.asset_id=m.asset_id AND me.source_id=m.source_id
+  AND me.id=(SELECT latest.id FROM sensor_source_mapping_events latest
+    WHERE latest.tenant_id=m.tenant_id AND latest.mapping_id=m.id
+    ORDER BY latest.rowid DESC LIMIT 1)
+  AND me.event_type='verified'
+LEFT JOIN sensor_calibrations cal ON cal.tenant_id=m.tenant_id
+  AND cal.site_id=m.site_id AND cal.asset_id=m.asset_id
+  AND cal.sensor_id=m.sensor_id AND cal.parameter=m.parameter AND cal.unit=m.unit
+  AND julianday(cal.calibrated_at)<=julianday(o.observed_at)
+  AND julianday(cal.valid_until)>julianday(o.observed_at)
+LEFT JOIN sensor_calibration_verification_events cve ON cve.calibration_id=cal.id
+  AND cve.tenant_id=cal.tenant_id AND cve.site_id=cal.site_id
+  AND cve.asset_id=cal.asset_id
+  AND cve.id=(SELECT latest.id FROM sensor_calibration_verification_events latest
+    WHERE latest.tenant_id=cal.tenant_id AND latest.calibration_id=cal.id
+    ORDER BY latest.rowid DESC LIMIT 1)
+  AND cve.event_type='verified'
 JOIN source_capability_events ce ON ce.capability_id=c.id
   AND ce.tenant_id=c.tenant_id AND ce.site_id=c.site_id AND ce.source_id=c.source_id
   AND ce.id=(SELECT latest.id FROM source_capability_events latest
@@ -203,6 +238,34 @@ export async function resolveTrustedEvidence(options = {}) {
 
     if (optional.some(key => expected[key] !== undefined && row[key] !== expected[key])) {
       return unavailable("evidence_scope_mismatch");
+    }
+
+    if (row.calibration_required !== 0 && row.calibration_required !== 1) {
+      return unavailable("evidence_not_current");
+    }
+    if (row.calibration_required === 1) {
+      const mappingCurrent = currentWindow(
+        row.mapping_effective_from, row.mapping_effective_to, now,
+      );
+      const mappingAtObservation = currentWindow(
+        row.mapping_effective_from, row.mapping_effective_to, row.observed_at,
+      );
+      if (!TEXT(row.calibration_profile_id, 160) ||
+          !TEXT(row.sensor_mapping_id, 160) ||
+          !TEXT(row.sensor_id, 160) ||
+          !TEXT(row.mapping_event_id, 160) ||
+          row.mapping_event_type !== "verified" ||
+          !TEXT(row.calibration_id, 160) ||
+          !TEXT(row.calibration_event_id, 160) ||
+          row.calibration_event_type !== "verified" ||
+          !mappingCurrent || !mappingAtObservation ||
+          !Number.isFinite(Date.parse(row.calibrated_at)) ||
+          Date.parse(row.calibrated_at) > Date.parse(row.observed_at) ||
+          !Number.isFinite(Date.parse(row.valid_until)) ||
+          Date.parse(row.valid_until) <= Date.parse(row.observed_at) ||
+          Date.parse(row.valid_until) <= Date.parse(now)) {
+        return unavailable("evidence_not_current");
+      }
     }
 
     const purposes = parseArray(row.permitted_purposes_json);
