@@ -48,6 +48,7 @@ function fixture(overrides = {}) {
     protocol_version: "1.0",
     sampling_mode: "interval",
     sampling_interval_seconds: 3600,
+    calibration_required: 0,
     capability_status: "approved",
     capability_event_id: "cap-event-1",
     capability_event_type: "approved",
@@ -125,10 +126,66 @@ test("resolves only one exact-scope verified observation with current capability
   assert.match(capture.sql, /tenant_identity_link_requests/);
   assert.match(capture.sql, /ve\.id=\(SELECT latest\.id FROM observation_verification_events latest/);
   assert.match(capture.sql, /tenant_resource_grants og/);
+  assert.match(capture.sql, /LEFT JOIN source_calibration_profiles p/);
+  assert.match(capture.sql, /latest\.id FROM sensor_source_mapping_events latest/);
+  assert.match(capture.sql, /latest\.id FROM sensor_calibration_verification_events latest/);
   assert.match(capture.sql, /og.resource_type=/);
   assert.equal(capture.values[0], "observation-1");
   assert.equal(capture.values[8], "access-subject-1");
   assert.equal(capture.values[9], "access-subject-1");
+});
+
+test("requires current exact-scope mapping and calibration for calibration-required capabilities", async () => {
+  const row = await validRow({
+    calibration_required: 1,
+    calibration_profile_id: "profile-1",
+    sensor_mapping_id: "mapping-1",
+    sensor_id: "sensor-1",
+    mapping_effective_from: "2026-01-01T00:00:00Z",
+    mapping_effective_to: null,
+    mapping_event_id: "mapping-event-1",
+    mapping_event_type: "verified",
+    calibration_id: "calibration-1",
+    calibrated_at: "2026-11-01T00:00:00Z",
+    valid_until: "2026-12-01T00:00:00Z",
+    calibration_event_id: "calibration-event-1",
+    calibration_event_type: "verified",
+  });
+  assert.equal((await request(dbWith({ results: [row] }))).ok, true);
+});
+
+test("abstains when a required mapping or calibration is missing, revoked, out of window, or expired", async () => {
+  const valid = {
+    calibration_required: 1,
+    calibration_profile_id: "profile-1",
+    sensor_mapping_id: "mapping-1",
+    sensor_id: "sensor-1",
+    mapping_effective_from: "2026-01-01T00:00:00Z",
+    mapping_effective_to: null,
+    mapping_event_id: "mapping-event-1",
+    mapping_event_type: "verified",
+    calibration_id: "calibration-1",
+    calibrated_at: "2026-11-01T00:00:00Z",
+    valid_until: "2026-12-01T00:00:00Z",
+    calibration_event_id: "calibration-event-1",
+    calibration_event_type: "verified",
+  };
+  for (const overrides of [
+    { sensor_mapping_id: null },
+    { mapping_event_id: null },
+    { mapping_event_type: "revoked" },
+    { mapping_effective_from: "2026-11-29T12:00:00.001Z" },
+    { mapping_effective_to: now },
+    { calibration_id: null },
+    { calibration_event_id: null },
+    { calibration_event_type: "revoked" },
+    { calibrated_at: "2026-11-29T12:30:00Z" },
+    { valid_until: now },
+  ]) {
+    const row = await validRow({ ...valid, ...overrides });
+    const result = await request(dbWith({ results: [row] }));
+    assert.deepEqual(result, { ok: false, reason: "evidence_not_current" });
+  }
 });
 
 test("abstains when the persisted evidence bytes do not match reviewed digest", async () => {
