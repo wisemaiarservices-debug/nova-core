@@ -115,7 +115,7 @@ function seedObservation(id, observedAt, suffix) {
        ${quote(observedAt)},${quote("trusted-resolver-" + suffix)},'unverified',
        '{"provider":"synthetic CI fixture","acquisition_method":"manual"}','[]',
        'capability-http-a','measured','manual-lab','1.0','interval',3600,
-       ${quote(iso(86400000))});
+       ${quote(iso(10 * 86400000))});
 
     INSERT INTO observation_verification_events
       (id,tenant_id,site_id,observation_id,reviewer_subject,reviewer_role,event_type,evidence_ref,request_id)
@@ -134,8 +134,8 @@ function seedObservation(id, observedAt, suffix) {
 }
 
 seedObservation("obs-trusted-resolver-valid", nowIso, "valid");
-seedObservation("obs-trusted-resolver-stale", iso(-400 * 86400000), "stale");
-seedObservation("obs-trusted-resolver-future", iso(3600000), "future");
+seedObservation("obs-trusted-resolver-stale", iso(-364 * 86400000), "stale");
+seedObservation("obs-trusted-resolver-future", iso(240000), "future");
 
 const diagnostics = {
   observation: sqlite.prepare("SELECT id,tenant_id,site_id,source_id,verification_status,retention_until,source_capability_id,asset_id,module,metric,unit,measurement_kind,acquisition_protocol,protocol_version,sampling_mode,sampling_interval_seconds FROM observations WHERE id='obs-trusted-resolver-valid'").get(),
@@ -181,10 +181,10 @@ assert.equal(valid.evidence_document_id, "source-evidence:ci-http-a");
 assert.equal(valid.rights_declaration_id, "source-rights:ci-http-a");
 assert.equal("document_bytes" in valid, false);
 
-const stale = await resolveTrustedEvidence({ ...base, requestId: "trusted-resolver-stale", observationId: "obs-trusted-resolver-stale" });
+const stale = await resolveTrustedEvidence({ ...base, now: iso(2 * 86400000), requestId: "trusted-resolver-stale", observationId: "obs-trusted-resolver-stale" });
 assert.deepEqual(stale, { ok: false, reason: "evidence_not_current" });
 
-const future = await resolveTrustedEvidence({ ...base, requestId: "trusted-resolver-future", observationId: "obs-trusted-resolver-future" });
+const future = await resolveTrustedEvidence({ ...base, now: iso(-120000), requestId: "trusted-resolver-future", observationId: "obs-trusted-resolver-future" });
 assert.deepEqual(future, { ok: false, reason: "evidence_not_current" });
 
 console.log("Trusted evidence resolver executed against the ordered disposable local-D1 SQLite database: exact identity link, membership, site/observation grants, latest verification, approved capability, verified evidence digest, analytics rights, retention and freshness checks passed.");
