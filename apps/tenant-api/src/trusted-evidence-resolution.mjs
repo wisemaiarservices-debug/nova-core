@@ -63,7 +63,12 @@ SELECT
   m.effective_to AS mapping_effective_to,
   me.id AS mapping_event_id, me.event_type AS mapping_event_type,
   cal.id AS calibration_id, cal.calibrated_at, cal.valid_until,
+  cal.certificate_evidence_id,
   cve.id AS calibration_event_id, cve.event_type AS calibration_event_type,
+  cve.evidence_ref AS calibration_event_evidence_ref,
+  lab.id AS calibration_certificate_id, lab.sha256 AS calibration_certificate_sha256,
+  lab.document_bytes AS calibration_certificate_bytes,
+  lab.byte_length AS calibration_certificate_byte_length,
   d.id AS evidence_document_id, d.sha256 AS evidence_sha256,
   d.document_bytes, d.byte_length, d.effective_from AS evidence_effective_from,
   d.effective_to AS evidence_effective_to,
@@ -120,6 +125,10 @@ LEFT JOIN sensor_calibration_verification_events cve ON cve.calibration_id=cal.i
     WHERE latest.tenant_id=cal.tenant_id AND latest.calibration_id=cal.id
     ORDER BY latest.rowid DESC LIMIT 1)
   AND cve.event_type='verified'
+LEFT JOIN laboratory_report_evidence lab ON c.calibration_required=1
+  AND lab.id=cal.certificate_evidence_id
+  AND lab.tenant_id=cal.tenant_id AND lab.site_id=cal.site_id
+  AND cve.evidence_ref=lab.id
 JOIN source_capability_events ce ON ce.capability_id=c.id
   AND ce.tenant_id=c.tenant_id AND ce.site_id=c.site_id AND ce.source_id=c.source_id
   AND ce.id=(SELECT latest.id FROM source_capability_events latest
@@ -244,6 +253,11 @@ export async function resolveTrustedEvidence(options = {}) {
       return unavailable("evidence_not_current");
     }
     if (row.calibration_required === 1) {
+      const certificateBytes = bytesOf(row.calibration_certificate_bytes);
+      if (!certificateBytes || certificateBytes.byteLength !== row.calibration_certificate_byte_length ||
+          await digestHex(certificateBytes, cryptoProvider) !== row.calibration_certificate_sha256) {
+        return unavailable("evidence_not_current");
+      }
       const mappingCurrent = currentWindow(
         row.mapping_effective_from, row.mapping_effective_to, now,
       );
@@ -258,6 +272,13 @@ export async function resolveTrustedEvidence(options = {}) {
           !TEXT(row.calibration_id, 160) ||
           !TEXT(row.calibration_event_id, 160) ||
           row.calibration_event_type !== "verified" ||
+          !TEXT(row.certificate_evidence_id, 160) ||
+          row.calibration_event_evidence_ref !== row.certificate_evidence_id ||
+          row.calibration_certificate_id !== row.certificate_evidence_id ||
+          !HEX.test(row.calibration_certificate_sha256 ?? "") ||
+          !Number.isInteger(row.calibration_certificate_byte_length) ||
+          row.calibration_certificate_byte_length < 1 ||
+          row.calibration_certificate_byte_length > 1024 * 1024 ||
           !mappingCurrent || !mappingAtObservation ||
           !Number.isFinite(Date.parse(row.calibrated_at)) ||
           Date.parse(row.calibrated_at) > Date.parse(row.observed_at) ||
@@ -321,6 +342,8 @@ export async function resolveTrustedEvidence(options = {}) {
       mapping_event_id: row.calibration_required === 1 ? row.mapping_event_id : null,
       calibration_id: row.calibration_required === 1 ? row.calibration_id : null,
       calibration_event_id: row.calibration_required === 1 ? row.calibration_event_id : null,
+      calibration_certificate_id: row.calibration_required === 1 ? row.calibration_certificate_id : null,
+      calibration_certificate_sha256: row.calibration_required === 1 ? row.calibration_certificate_sha256 : null,
       calibration_valid_until: row.calibration_required === 1 ? row.valid_until : null,
       evidence_document_id: row.evidence_document_id,
       evidence_sha256: computedDigest,
