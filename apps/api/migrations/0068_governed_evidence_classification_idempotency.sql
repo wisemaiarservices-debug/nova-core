@@ -42,3 +42,19 @@ CREATE TABLE source_capability_evidence_classification_event_requests (
   FOREIGN KEY (classification_id) REFERENCES source_capability_evidence_classifications(id) ON DELETE RESTRICT,
   FOREIGN KEY (event_id) REFERENCES source_capability_evidence_classification_events(id) ON DELETE RESTRICT
 );
+
+CREATE TRIGGER source_capability_evidence_classification_create_requests_immutable_update
+BEFORE UPDATE ON source_capability_evidence_classification_create_requests
+BEGIN SELECT RAISE(ABORT, 'classification idempotency records are immutable'); END;
+
+CREATE TRIGGER source_capability_evidence_classification_create_requests_immutable_delete
+BEFORE DELETE ON source_capability_evidence_classification_create_requests
+BEGIN SELECT RAISE(ABORT, 'classification idempotency records cannot be deleted'); END;
+
+CREATE TRIGGER source_capability_evidence_classification_event_requests_immutable_update
+BEFORE UPDATE ON source_capability_evidence_classification_event_requests
+BEGIN SELECT RAISE(ABORT, 'classification event idempotency records are immutable'); END;
+
+CREATE TRIGGER source_capability_evidence_classification_event_requests_immutable_delete
+BEFORE DELETE ON source_capability_evidence_classification_event_requests
+BEGIN SELECT RAISE(ABORT, 'classification event idempotency records cannot be deleted'); END;
