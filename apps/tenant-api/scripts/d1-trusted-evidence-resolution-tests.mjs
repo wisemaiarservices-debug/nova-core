@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { webcrypto } from "node:crypto";
 import { resolveTrustedEvidence } from "../src/trusted-evidence-resolution.mjs";
+import { createGovernedEvidenceClassification, recordGovernedEvidenceClassificationEvent } from "../src/governed-evidence-classification-lifecycle.mjs";
 
 async function findSqliteFiles(root) {
   const found = [];
@@ -173,9 +174,26 @@ function d1(db) {
     prepare(sql) {
       let values = [];
       return {
+        sql,
         bind(...args) { values = args; return this; },
+        values() { return values; },
         async all() { return { results: db.prepare(sql).all(...values) }; },
       };
+    },
+    async batch(statements) {
+      const results = [];
+      db.exec("BEGIN");
+      try {
+        for (const statement of statements) {
+          const result = db.prepare(statement.sql).run(...statement.values());
+          results.push({ success: true, meta: { changes: Number(result.changes) } });
+        }
+        db.exec("COMMIT");
+        return results;
+      } catch (cause) {
+        db.exec("ROLLBACK");
+        throw cause;
+      }
     },
   };
 }
@@ -255,6 +273,68 @@ const base = {
   expected: { metric: "ec", unit: "dS/m", measurement_kind: "measured",
     acquisition_protocol: "manual-lab", protocol_version: "1.0" },
 };
+
+const classificationApiDb = d1(sqlite);
+const createdClassification = await createGovernedEvidenceClassification({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
+  evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
+  requestId: "classification-api-create-request", cryptoProvider: webcrypto,
+});
+assert.equal(createdClassification.replayed, false);
+assert.equal(createdClassification.status, "submitted");
+assert.match(createdClassification.classification_sha256, /^[a-f0-9]{64}$/);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE id=?").get(createdClassification.classification_id).n, 1);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_events WHERE classification_id=? AND event_type='submitted'").get(createdClassification.classification_id).n, 1);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_create_requests WHERE classification_id=?").get(createdClassification.classification_id).n, 1);
+
+const replayedClassification = await createGovernedEvidenceClassification({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
+  evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
+  requestId: "classification-api-create-retry", cryptoProvider: webcrypto,
+});
+assert.equal(replayedClassification.replayed, true);
+assert.equal(replayedClassification.classification_id, createdClassification.classification_id);
+await assert.rejects(() => createGovernedEvidenceClassification({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
+  evidenceClass: "model_estimate", idempotencyKey: "classification-api-create-key",
+  requestId: "classification-api-create-conflict", cryptoProvider: webcrypto,
+}), /classification_idempotency_conflict/);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE capability_id='capability-http-a' AND evidence_class='scenario_simulation'").get().n, 1);
+
+const approvedClassification = await recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-approve-key",
+  requestId: "classification-api-approve-request", cryptoProvider: webcrypto,
+});
+assert.equal(approvedClassification.replayed, false);
+assert.equal(approvedClassification.status, "approved");
+const replayedApproval = await recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-approve-key",
+  requestId: "classification-api-approve-retry", cryptoProvider: webcrypto,
+});
+assert.equal(replayedApproval.replayed, true);
+const revokedClassification = await recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "revoked", reason: "CI lifecycle terminal revocation",
+  idempotencyKey: "classification-api-revoke-key",
+  requestId: "classification-api-revoke-request", cryptoProvider: webcrypto,
+});
+assert.equal(revokedClassification.status, "revoked");
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_events WHERE classification_id=?").get(createdClassification.classification_id).n, 3);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_event_requests WHERE classification_id=?").get(createdClassification.classification_id).n, 2);
+await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-reapprove-key",
+  requestId: "classification-api-reapprove-request", cryptoProvider: webcrypto,
+}), /classification_lifecycle_conflict/);
 
 const valid = await resolveTrustedEvidence({ ...base, observationId: "obs-trusted-resolver-valid" });
 assert.equal(valid.ok, true, JSON.stringify(valid));
