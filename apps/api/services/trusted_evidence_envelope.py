@@ -151,7 +151,7 @@ def verify_trusted_evidence_envelope(
         )
     except TrustedEvidenceEnvelopeError:
         raise
-    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError, RecursionError) as exc:
         raise TrustedEvidenceEnvelopeError("invalid_envelope_json") from exc
 
     if not isinstance(payload, dict):
