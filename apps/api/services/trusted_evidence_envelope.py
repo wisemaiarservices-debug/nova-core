@@ -127,7 +127,7 @@ def verify_trusted_evidence_envelope(
     expected_issuer: str,
     expected_audience: str,
     now: int | None = None,
-) -> TrustedEvidenceEnvelope:
+) -> VerifiedTrustedEvidenceEnvelope:
     """Verify exact claims, canonical HMAC-SHA256 and a maximum 120-second lifetime."""
     if not isinstance(raw_body, bytes) or not raw_body or len(raw_body) > _MAX_BODY_BYTES:
         raise TrustedEvidenceEnvelopeError("invalid_envelope_size")
