@@ -167,3 +167,19 @@ def test_feature_mapper_rejects_unverified_dictionary():
     from apps.api.services.trusted_evidence_envelope import available_feature_from_verified_envelope
     with pytest.raises(TrustedEvidenceEnvelopeError, match="unverified_envelope_object"):
         available_feature_from_verified_envelope(claims())
+
+
+def test_mapper_rejects_a_schema_valid_but_unverified_model_instance():
+    from apps.api.services.trusted_evidence_envelope import (
+        TrustedEvidenceEnvelope, available_feature_from_verified_envelope,
+    )
+    unverified = TrustedEvidenceEnvelope.model_validate(claims())
+    with pytest.raises(TrustedEvidenceEnvelopeError, match="unverified_envelope_object"):
+        available_feature_from_verified_envelope(unverified)
+
+
+def test_claims_reject_control_characters_and_whitespace_edges():
+    with pytest.raises(TrustedEvidenceEnvelopeError, match="invalid_envelope_claims"):
+        verify(claims(unit=" % VWC"))
+    with pytest.raises(TrustedEvidenceEnvelopeError, match="invalid_envelope_claims"):
+        verify(claims(issuer="https://tenant-api.internal\\n"))
