@@ -11,6 +11,7 @@ import hmac
 import json
 import re
 import time
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -26,7 +27,7 @@ EvidenceClass = Literal[
     "scenario_simulation",
 ]
 
-_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,175}$")
 _METRIC = re.compile(r"^[a-z][a-z0-9_.-]{0,119}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _SIGNATURE = re.compile(r"^[a-f0-9]{64}$")
@@ -36,6 +37,9 @@ _MAX_TTL_SECONDS = 120
 
 class TrustedEvidenceEnvelopeError(ValueError):
     """Raised when an internal trusted-evidence assertion cannot be verified."""
+
+
+_VERIFICATION_TOKEN = object()
 
 
 class TrustedEvidenceEnvelope(BaseModel):
@@ -67,6 +71,28 @@ class TrustedEvidenceEnvelope(BaseModel):
     expires_at: int = Field(ge=1)
     issuer: str = Field(min_length=1, max_length=300)
     audience: str = Field(min_length=1, max_length=300)
+
+    @field_validator("unit", "issuer", "audience")
+    @classmethod
+    def reject_whitespace_edges_and_controls(cls, value: str) -> str:
+        if value.strip() != value or any(ord(character) <= 31 or ord(character) == 127 for character in value):
+            raise ValueError("claim contains whitespace edges or control characters")
+        return value
+
+
+@dataclass(frozen=True, init=False)
+class VerifiedTrustedEvidenceEnvelope:
+    """Process-local marker produced only by the verifier's success path."""
+
+    claims: TrustedEvidenceEnvelope
+
+    def __init__(self, claims: TrustedEvidenceEnvelope, *, _token: object = None):
+        if _token is not _VERIFICATION_TOKEN:
+            raise TrustedEvidenceEnvelopeError("unverified_envelope_object")
+        object.__setattr__(self, "claims", claims)
+
+    def __getattr__(self, name: str):
+        return getattr(self.claims, name)
 
 
 def _reject_duplicate_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -109,9 +135,11 @@ def verify_trusted_evidence_envelope(
         raise TrustedEvidenceEnvelopeError("verification_unavailable")
     if not isinstance(signature, str) or not _SIGNATURE.fullmatch(signature):
         raise TrustedEvidenceEnvelopeError("invalid_signature")
-    if not isinstance(expected_issuer, str) or not expected_issuer:
+    if (not isinstance(expected_issuer, str) or not expected_issuer or
+            expected_issuer.strip() != expected_issuer or any(ord(c) <= 31 or ord(c) == 127 for c in expected_issuer)):
         raise TrustedEvidenceEnvelopeError("verification_unavailable")
-    if not isinstance(expected_audience, str) or not expected_audience:
+    if (not isinstance(expected_audience, str) or not expected_audience or
+            expected_audience.strip() != expected_audience or any(ord(c) <= 31 or ord(c) == 127 for c in expected_audience)):
         raise TrustedEvidenceEnvelopeError("verification_unavailable")
 
     try:
@@ -151,16 +179,16 @@ def verify_trusted_evidence_envelope(
     if envelope.expires_at <= envelope.issued_at or envelope.expires_at - envelope.issued_at > _MAX_TTL_SECONDS:
         raise TrustedEvidenceEnvelopeError("invalid_envelope_lifetime")
 
-    return envelope
+    return VerifiedTrustedEvidenceEnvelope(envelope, _token=_VERIFICATION_TOKEN)
 
 
-def available_feature_from_verified_envelope(envelope: TrustedEvidenceEnvelope):
+def available_feature_from_verified_envelope(envelope: VerifiedTrustedEvidenceEnvelope):
     """Map verified resolver claims to the canonical feature contract.
 
     The evidence_reference is an audit pointer only. Callers must obtain this
     object from verify_trusted_evidence_envelope; it is not a credential itself.
     """
-    if not isinstance(envelope, TrustedEvidenceEnvelope):
+    if not isinstance(envelope, VerifiedTrustedEvidenceEnvelope):
         raise TrustedEvidenceEnvelopeError("unverified_envelope_object")
     try:
         from apps.api.services.model_applicability import AvailableFeature
