@@ -152,3 +152,26 @@ def verify_trusted_evidence_envelope(
         raise TrustedEvidenceEnvelopeError("invalid_envelope_lifetime")
 
     return envelope
+
+
+def available_feature_from_verified_envelope(envelope: TrustedEvidenceEnvelope):
+    """Map verified resolver claims to the canonical feature contract.
+
+    The evidence_reference is an audit pointer only. Callers must obtain this
+    object from verify_trusted_evidence_envelope; it is not a credential itself.
+    """
+    if not isinstance(envelope, TrustedEvidenceEnvelope):
+        raise TrustedEvidenceEnvelopeError("unverified_envelope_object")
+    try:
+        from apps.api.services.model_applicability import AvailableFeature
+    except ImportError:
+        from services.model_applicability import AvailableFeature
+
+    return AvailableFeature(
+        tenant_id=envelope.tenant_id,
+        site_id=envelope.site_id,
+        metric=envelope.metric,
+        unit=envelope.unit,
+        evidence_class=envelope.evidence_class,
+        evidence_reference=envelope.observation_id,
+    )
