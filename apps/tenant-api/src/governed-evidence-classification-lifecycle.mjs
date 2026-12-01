@@ -106,7 +106,7 @@ export async function createGovernedEvidenceClassification({
     throw new Error("classification_capability_not_eligible");
   }
   const latestCapabilityEvent = await one(db.prepare(
-    "SELECT event_type FROM source_capability_events WHERE capability_id=? ORDER BY rowid DESC LIMIT 2"
+    "SELECT event_type FROM source_capability_events WHERE capability_id=? ORDER BY rowid DESC LIMIT 1"
   ).bind(capabilityId), "classification_storage_unavailable");
   if (!latestCapabilityEvent || latestCapabilityEvent.event_type !== "approved") {
     throw new Error("classification_capability_not_eligible");
@@ -215,7 +215,7 @@ export async function recordGovernedEvidenceClassificationEvent({
   if (classification.created_by_subject === principalSubject) throw new Error("classification_independent_review_required");
   await requireReviewer(db, tenantId, siteId, principalSubject);
   const latest = await one(db.prepare(
-    "SELECT event_type FROM source_capability_evidence_classification_events WHERE classification_id=? ORDER BY rowid DESC LIMIT 2"
+    "SELECT event_type FROM source_capability_evidence_classification_events WHERE classification_id=? ORDER BY rowid DESC LIMIT 1"
   ).bind(classificationId), "classification_storage_unavailable");
   const expected = eventType === "revoked" ? "approved" : "submitted";
   if (!latest || latest.event_type !== expected) throw new Error("classification_lifecycle_conflict");
