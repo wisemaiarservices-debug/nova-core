@@ -182,4 +182,4 @@ def test_claims_reject_control_characters_and_whitespace_edges():
     with pytest.raises(TrustedEvidenceEnvelopeError, match="invalid_envelope_claims"):
         verify(claims(unit=" % VWC"))
     with pytest.raises(TrustedEvidenceEnvelopeError, match="invalid_envelope_claims"):
-        verify(claims(issuer="https://tenant-api.internal\\n"))
+        verify(claims(issuer="https://tenant-api.internal\n"))
