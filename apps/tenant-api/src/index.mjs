@@ -1693,7 +1693,7 @@ export default {
               if (!onlyKeys(draftBody, requiresReason ? ["reason"] : []) ||
                   (requiresReason && (typeof draftBody.reason !== "string" || draftBody.reason.length < 1 ||
                     draftBody.reason.length > 2000 || draftBody.reason.trim() !== draftBody.reason ||
-                    /[\\u0000-\\u001f\\u007f]/.test(draftBody.reason)))) {
+                    Array.from(draftBody.reason).some(character => { const code = character.charCodeAt(0); return code <= 31 || code === 127; })))) {
                 return error("classification_event_request_invalid", 422);
               }
               recorded = await recordGovernedEvidenceClassificationEvent({
