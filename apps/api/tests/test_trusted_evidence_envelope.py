@@ -151,3 +151,19 @@ def test_canonical_bytes_are_stable_across_key_order():
     first = TrustedEvidenceEnvelope.model_validate(claims())
     second = TrustedEvidenceEnvelope.model_validate(dict(reversed(list(claims().items()))))
     assert canonical_envelope_bytes(first) == canonical_envelope_bytes(second)
+
+
+def test_verified_envelope_maps_to_tenant_scoped_available_feature():
+    from apps.api.services.trusted_evidence_envelope import available_feature_from_verified_envelope
+    feature = available_feature_from_verified_envelope(verify(claims()))
+    assert feature.tenant_id == "tenant-a"
+    assert feature.site_id == "site-a"
+    assert feature.metric == "soil.moisture"
+    assert feature.evidence_class == "field_observation"
+    assert feature.evidence_reference == "observation-001"
+
+
+def test_feature_mapper_rejects_unverified_dictionary():
+    from apps.api.services.trusted_evidence_envelope import available_feature_from_verified_envelope
+    with pytest.raises(TrustedEvidenceEnvelopeError, match="unverified_envelope_object"):
+        available_feature_from_verified_envelope(claims())
