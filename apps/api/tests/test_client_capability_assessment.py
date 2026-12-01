@@ -1,5 +1,3 @@
-from datetime import date
-
 import pytest
 
 from apps.api.services.client_configuration import (
@@ -59,7 +57,7 @@ def model(lifecycle="research"):
 
 
 def test_assessment_composes_config_and_registry_without_treating_sensor_as_observation():
-    result = assess_client_capabilities(configuration(), registry(), model())
+    result = assess_client_capabilities(configuration(), registry(), model(), domain="agriculture")
     assert result.assessment.status == "insufficient_data"
     assert result.assessment.missing_features == ("soil.moisture",)
     assert result.declared_metrics == ("soil.moisture",)
@@ -68,9 +66,11 @@ def test_assessment_composes_config_and_registry_without_treating_sensor_as_obse
 
 def test_explicit_evidence_feature_can_only_reach_research_only_without_validation():
     result = assess_client_capabilities(
-        configuration(), registry(), model(),
+        configuration(), registry(), model(), domain="agriculture",
         available_features=(AvailableFeature(
-            metric="soil.moisture", unit="%", evidence_class="field_observation"
+            tenant_id="tenant-a", site_id="site-a",
+            metric="soil.moisture", unit="%", evidence_class="field_observation",
+            evidence_reference="field-observation-001",
         ),),
     )
     assert result.assessment.status == "research_only"
@@ -84,7 +84,7 @@ def test_mixed_crop_site_does_not_arbitrarily_select_one_crop():
     ])
     context = build_applicability_context(config, registry(), "agriculture")
     assert context.crop_species is None
-    result = assess_client_capabilities(config, registry(), model())
+    result = assess_client_capabilities(config, registry(), model(), domain="agriculture")
     assert result.assessment.status == "needs_configuration"
 
 
@@ -106,5 +106,74 @@ def test_independently_validated_still_requires_explicit_features():
             "validation_record_reference": "validation-record-1",
         }
     )
-    result = assess_client_capabilities(configuration(), registry(), validated)
+    result = assess_client_capabilities(configuration(), registry(), validated, domain="agriculture")
     assert result.assessment.recommendation == "abstain"
+
+
+def test_unified_assessment_uses_explicit_client_domain_not_model_domain():
+    result = assess_client_capabilities(
+        configuration(), registry(), model(), domain="energy"
+    )
+    assert result.domain == "energy"
+    assert result.assessment.status == "not_applicable"
+    assert result.assessment.recommendation == "abstain"
+
+
+def test_unified_assessment_rejects_cross_tenant_feature_evidence():
+    with pytest.raises(ValueError, match="tenant/site"):
+        assess_client_capabilities(
+            configuration(),
+            registry(),
+            model(),
+            domain="agriculture",
+            available_features=(AvailableFeature(
+                tenant_id="tenant-other",
+                site_id="site-a",
+                metric="soil.moisture",
+                unit="%",
+                evidence_class="field_observation",
+                evidence_reference="foreign-evidence-001",
+            ),),
+        )
+
+
+def test_unified_assessment_rejects_cross_site_feature_evidence():
+    with pytest.raises(ValueError, match="tenant/site"):
+        assess_client_capabilities(
+            configuration(),
+            registry(),
+            model(),
+            domain="agriculture",
+            available_features=(AvailableFeature(
+                tenant_id="tenant-a",
+                site_id="site-other",
+                metric="soil.moisture",
+                unit="%",
+                evidence_class="field_observation",
+                evidence_reference="foreign-site-evidence-001",
+            ),),
+        )
+
+
+def test_client_configuration_rejects_site_from_another_tenant():
+    tenant = TenantProfile(
+        tenant_id="tenant-a", display_name="Example", configuration_version="v1"
+    )
+    site = SiteProfile(
+        site_id="site-a", tenant_id="tenant-other", display_name="Field",
+        configuration_version="v1", timezone="Africa/Tunis",
+    )
+    with pytest.raises(ValueError, match="tenant_id must match"):
+        ClientConfiguration(tenant=tenant, site=site)
+
+
+def test_available_feature_requires_nonblank_evidence_reference():
+    with pytest.raises(ValueError, match="evidence_reference"):
+        AvailableFeature(
+            tenant_id="tenant-a",
+            site_id="site-a",
+            metric="soil.moisture",
+            unit="%",
+            evidence_class="field_observation",
+            evidence_reference="   ",
+        )

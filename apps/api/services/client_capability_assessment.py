@@ -55,6 +55,8 @@ def build_applicability_context(
     site_id = configuration.site.site_id
     if registry.tenant_id != tenant_id or registry.site_id != site_id:
         raise ValueError("capability registry tenant/site must match client configuration")
+    if any(feature.tenant_id != tenant_id or feature.site_id != site_id for feature in available_features):
+        raise ValueError("available feature evidence tenant/site must match client configuration")
 
     species = {crop.species.casefold(): crop.species for crop in configuration.site.crops}
     crop_species = next(iter(species.values())) if len(species) == 1 else None
@@ -85,6 +87,7 @@ def assess_client_capabilities(
     configuration: ClientConfiguration,
     registry: CapabilityRegistry,
     model: ModelApplicabilityContract,
+    domain: Domain,
     *,
     climate_zone: str | None = None,
     available_features: tuple[AvailableFeature, ...] = (),
@@ -93,7 +96,7 @@ def assess_client_capabilities(
     context = build_applicability_context(
         configuration,
         registry,
-        model.domain,
+        domain,
         climate_zone=climate_zone,
         available_features=available_features,
     )
@@ -103,7 +106,7 @@ def assess_client_capabilities(
         site_id=context.site_id,
         configuration_version=configuration.site.configuration_version,
         registry_version=registry.registry_version,
-        domain=model.domain,
+        domain=context.domain,
         crop_species_context=context.crop_species,
         equipment_count=len(registry.equipment),
         sensor_count=len(registry.sensors),

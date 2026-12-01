@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from apps.api.services.equipment_capabilities import EquipmentClass
+
 
 Domain = Literal["agriculture", "water", "energy", "solar", "infrastructure", "climate"]
 EvidenceClass = Literal[
@@ -20,39 +22,102 @@ Scope = Literal["restricted", "unrestricted", "not_required", "unknown"]
 Lifecycle = Literal["research", "offline_evaluated", "independently_validated"]
 
 
+MAX_FEATURE_REQUIREMENTS = 200
+MAX_SUPPORTED_SCOPE_VALUES = 200
+MAX_CONTEXT_EQUIPMENT_CLASSES = 100
+MAX_MODEL_AREA_M2 = 1_000_000_000_000_000.0
+
+
+def _normalize_string_tuple(value, label: str) -> tuple[str, ...]:
+    """Validate and trim bounded string collections before Pydantic tuple coercion."""
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{label} must be an array of strings")
+    normalized: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{label} cannot contain blank or non-string values")
+        normalized.append(item.strip())
+    return tuple(normalized)
+
+
 class FeatureRequirement(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     metric: str = Field(min_length=1, max_length=120, pattern=r"^[a-z][a-z0-9_.-]*$")
-    accepted_units: tuple[str, ...] = Field(min_length=1)
-    accepted_evidence_classes: tuple[EvidenceClass, ...] = Field(min_length=1)
+    accepted_units: tuple[str, ...] = Field(min_length=1, max_length=50)
+    accepted_evidence_classes: tuple[EvidenceClass, ...] = Field(min_length=1, max_length=7)
+
+    @field_validator("accepted_units", mode="before")
+    @classmethod
+    def normalize_accepted_units(cls, value):
+        return _normalize_string_tuple(value, "accepted units")
+
+    @field_validator("accepted_evidence_classes", mode="before")
+    @classmethod
+    def validate_accepted_evidence_collection(cls, value):
+        return _normalize_string_tuple(value, "accepted evidence classes")
+
+    @field_validator("accepted_units")
+    @classmethod
+    def nonempty_accepted_units(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not value for value in values):
+            raise ValueError("accepted units must be non-empty")
+        return values
+
+    @model_validator(mode="after")
+    def validate_accepted_values(self) -> "FeatureRequirement":
+        if len(set(self.accepted_units)) != len(self.accepted_units):
+            raise ValueError("accepted units must be unique")
+        if len(set(self.accepted_evidence_classes)) != len(self.accepted_evidence_classes):
+            raise ValueError("accepted evidence classes must be unique")
+        return self
 
 
 class AvailableFeature(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
+    tenant_id: str = Field(min_length=1, max_length=120)
+    site_id: str = Field(min_length=1, max_length=120)
     metric: str = Field(min_length=1, max_length=120, pattern=r"^[a-z][a-z0-9_.-]*$")
     unit: str = Field(min_length=1, max_length=48)
     evidence_class: EvidenceClass
+    evidence_reference: str = Field(min_length=1, max_length=240)
+
+    @field_validator("unit", mode="before")
+    @classmethod
+    def normalize_feature_unit(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("feature unit must be a non-empty string")
+        return value.strip()
 
 
 class ModelApplicabilityContract(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     model_id: str = Field(min_length=1, max_length=120)
     model_version: str = Field(min_length=1, max_length=120)
     domain: Domain
     crop_scope: Scope = "unknown"
-    supported_crop_species: tuple[str, ...] = ()
+    supported_crop_species: tuple[str, ...] = Field(default=(), max_length=MAX_SUPPORTED_SCOPE_VALUES)
     climate_scope: Scope = "unknown"
-    supported_climate_zones: tuple[str, ...] = ()
+    supported_climate_zones: tuple[str, ...] = Field(default=(), max_length=MAX_SUPPORTED_SCOPE_VALUES)
     equipment_scope: Scope = "unknown"
-    supported_equipment_classes: tuple[str, ...] = ()
-    minimum_land_area_m2: float | None = Field(default=None, gt=0)
-    maximum_land_area_m2: float | None = Field(default=None, gt=0)
-    required_features: tuple[FeatureRequirement, ...] = ()
+    supported_equipment_classes: tuple[EquipmentClass, ...] = Field(default=(), max_length=MAX_SUPPORTED_SCOPE_VALUES)
+    minimum_land_area_m2: float | None = Field(default=None, gt=0, le=MAX_MODEL_AREA_M2, allow_inf_nan=False)
+    maximum_land_area_m2: float | None = Field(default=None, gt=0, le=MAX_MODEL_AREA_M2, allow_inf_nan=False)
+    required_features: tuple[FeatureRequirement, ...] = Field(default=(), max_length=MAX_FEATURE_REQUIREMENTS)
     lifecycle: Lifecycle = "research"
     validation_record_reference: str | None = Field(default=None, max_length=240)
+
+    @field_validator("supported_crop_species", "supported_climate_zones", mode="before")
+    @classmethod
+    def normalize_scope_values(cls, values, info):
+        return _normalize_string_tuple(values, info.field_name)
+
+    @field_validator("supported_equipment_classes", mode="before")
+    @classmethod
+    def normalize_supported_equipment_classes(cls, values):
+        return tuple(value.casefold() for value in _normalize_string_tuple(values, "supported equipment classes"))
 
     @model_validator(mode="after")
     def validate_envelope(self) -> "ModelApplicabilityContract":
@@ -68,37 +133,62 @@ class ModelApplicabilityContract(BaseModel):
         metrics = [item.metric for item in self.required_features]
         if len(metrics) != len(set(metrics)):
             raise ValueError("required feature metrics must be unique")
+        for values, label in (
+            (self.supported_crop_species, "crop species"),
+            (self.supported_climate_zones, "climate zones"),
+            (self.supported_equipment_classes, "equipment classes"),
+        ):
+            normalized = [value.casefold() for value in values]
+            if len(normalized) != len(set(normalized)):
+                raise ValueError(f"supported {label} must be unique")
         if self.lifecycle == "independently_validated" and not self.validation_record_reference:
             raise ValueError("independently validated models require a validation record reference")
         return self
 
 
 class ClientApplicabilityContext(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     tenant_id: str = Field(min_length=1, max_length=120)
     site_id: str = Field(min_length=1, max_length=120)
     domain: Domain
-    crop_species: str | None = Field(default=None, max_length=120)
-    climate_zone: str | None = Field(default=None, max_length=120)
-    land_area_m2: float | None = Field(default=None, gt=0)
-    equipment_classes: tuple[str, ...] = ()
-    available_features: tuple[AvailableFeature, ...] = ()
+    crop_species: str | None = Field(default=None, min_length=1, max_length=120)
+    climate_zone: str | None = Field(default=None, min_length=1, max_length=120)
+    land_area_m2: float | None = Field(default=None, gt=0, le=MAX_MODEL_AREA_M2)
+    equipment_classes: tuple[EquipmentClass, ...] = Field(default=(), max_length=MAX_CONTEXT_EQUIPMENT_CLASSES)
+    available_features: tuple[AvailableFeature, ...] = Field(default=(), max_length=MAX_FEATURE_REQUIREMENTS)
 
     @field_validator("land_area_m2", mode="before")
     @classmethod
     def finite_area(cls, value):
         if value is None:
             return value
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("land_area_m2 must be a finite number")
+        try:
+            finite = math.isfinite(float(value))
+        except (OverflowError, TypeError, ValueError):
+            finite = False
+        if not finite:
             raise ValueError("land_area_m2 must be a finite number")
         return value
 
+    @field_validator("equipment_classes", mode="before")
+    @classmethod
+    def normalize_equipment_classes(cls, values):
+        return tuple(value.casefold() for value in _normalize_string_tuple(values, "equipment classes"))
+
     @model_validator(mode="after")
     def unique_available_metrics(self) -> "ClientApplicabilityContext":
+        for feature in self.available_features:
+            if feature.tenant_id != self.tenant_id or feature.site_id != self.site_id:
+                raise ValueError("available feature tenant/site must match the applicability context")
         metrics = [item.metric for item in self.available_features]
         if len(metrics) != len(set(metrics)):
             raise ValueError("available feature metrics must be unique")
+        classes = [item.casefold() for item in self.equipment_classes]
+        if len(classes) != len(set(classes)):
+            raise ValueError("client equipment classes must be unique")
         return self
 
 
@@ -166,7 +256,10 @@ def assess_model_applicability(
             needs_configuration = True
             reasons.append("client equipment classes are required")
         else:
-            unsupported_equipment = sorted(set(context.equipment_classes) - set(model.supported_equipment_classes))
+            supported_equipment = {value.casefold() for value in model.supported_equipment_classes}
+            unsupported_equipment = sorted(
+                value for value in context.equipment_classes if value.casefold() not in supported_equipment
+            )
             if unsupported_equipment:
                 hard_mismatch = True
                 reasons.append("client equipment classes exceed the model's declared applicability")
