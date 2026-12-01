@@ -192,3 +192,36 @@ def test_deeply_nested_json_fails_closed_without_recursion_error():
             raw, "0" * 64, SECRET,
             expected_issuer=ISSUER, expected_audience=AUDIENCE, now=NOW,
         )
+
+
+def test_verified_resolver_feature_flows_through_canonical_applicability_evaluator():
+    from apps.api.services.model_applicability import (
+        ClientApplicabilityContext,
+        FeatureRequirement,
+        ModelApplicabilityContract,
+        assess_model_applicability,
+    )
+    feature = available_feature_from_verified_envelope(verify(claims()))
+    model = ModelApplicabilityContract(
+        model_id="research-screen",
+        model_version="1.0",
+        domain="agriculture",
+        crop_scope="unrestricted",
+        climate_scope="unrestricted",
+        equipment_scope="unrestricted",
+        required_features=(FeatureRequirement(
+            metric="soil.moisture",
+            accepted_units=("% VWC",),
+            accepted_evidence_classes=("field_observation",),
+        ),),
+        lifecycle="research",
+    )
+    context = ClientApplicabilityContext(
+        tenant_id="tenant-a",
+        site_id="site-a",
+        domain="agriculture",
+        available_features=(feature,),
+    )
+    result = assess_model_applicability(model, context)
+    assert result.status == "research_only"
+    assert result.recommendation == "research_only"
