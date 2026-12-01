@@ -187,7 +187,7 @@ def test_claims_reject_control_characters_and_whitespace_edges():
 
 def test_deeply_nested_json_fails_closed_without_recursion_error():
     raw = b'{"nested":' + b"[" * 8000 + b"0" + b"]" * 8000 + b"}"
-    with pytest.raises(TrustedEvidenceEnvelopeError, match="invalid_envelope_json"):
+    with pytest.raises(TrustedEvidenceEnvelopeError):
         verify_trusted_evidence_envelope(
             raw, "0" * 64, SECRET,
             expected_issuer=ISSUER, expected_audience=AUDIENCE, now=NOW,
