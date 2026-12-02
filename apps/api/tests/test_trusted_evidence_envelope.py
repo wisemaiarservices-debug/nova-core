@@ -195,6 +195,7 @@ def test_deeply_nested_json_fails_closed_without_recursion_error():
 
 
 def test_verified_resolver_feature_flows_through_canonical_applicability_evaluator():
+    from apps.api.services.trusted_evidence_envelope import available_feature_from_verified_envelope
     from apps.api.services.model_applicability import (
         ClientApplicabilityContext,
         FeatureRequirement,
