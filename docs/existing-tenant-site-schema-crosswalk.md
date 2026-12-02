@@ -1,0 +1,88 @@
+# Existing tenant/site and evidence schema crosswalk
+
+**Status:** read-only source inventory, 2 December 2026. This is not a migration proposal and does not authorize D1 changes.
+
+## Scope and evidence inspected
+
+The inventory was performed against the PR #449 source stack at commit `5253ef95c094172b9ff30c736b807842f2189afe`, including:
+
+- `apps/api/migrations/0002_tenant_isolation.sql`
+- `apps/api/migrations/0067_governed_evidence_classification_lifecycle.sql`
+- `apps/api/migrations/0068_governed_evidence_classification_idempotency.sql`
+- `apps/api/services/tenant_authorization.py`
+- `apps/api/services/client_configuration.py`
+- `apps/api/services/equipment_capabilities.py`
+- `apps/api/services/experiment_registry.py`
+
+The full original baseline migration that defines the pre-existing `sites` and `assets` tables was not located in this read-only pass. Therefore, this crosswalk distinguishes confirmed columns/constraints from fields whose base DDL still needs retrieval. Do not infer the complete schema from these partial references.
+
+## Existing canonical records
+
+| Existing table / contract | Confirmed responsibility | Relevant confirmed scope / fields | Registry implication |
+|---|---|---|---|
+| `tenants` | Tenant identity and lifecycle | `id`, `display_name`, `status` | Reuse. Do not introduce a second tenant table. |
+| `tenant_memberships` | Tenant membership and role | `tenant_id`, `subject`, `role`, `status`; unique `(tenant_id, subject)` | Reuse for authenticated actors and membership checks; not a model-registry reviewer assignment by itself. |
+| `tenant_resource_grants` | Exact resource/action grants | `tenant_id`, `subject`, `resource_type`, `resource_id`, `action`; wildcard characters forbidden | Reuse exact site-read and asset-read checks. |
+| `sites` | Canonical site identity | Migration 0002 adds `tenant_id`; index `(tenant_id,status)`; tenant insert/update guards require active tenant | Reuse site identity. The complete site profile/history schema is not established by this inventory. |
+| `assets` | Canonical site-owned assets | Migration 0002 adds `tenant_id`; index `(tenant_id,site_id,status)`; tenant/site consistency guards | Reuse asset identity and status. Do not duplicate assets in a new capability registry. |
+| `sources` | Source identity and site/module scope | `tenant_id`; source site must match tenant when non-null; verified state used by evidence lifecycle | Reuse source identity. |
+| `observations` | Tenant/site/source/optional asset measurements | `tenant_id`; guards enforce tenant/site/source/asset consistency | Reuse observation records and resolver; do not snapshot raw observation rows into a new profile table. |
+| `audit_events` | Audit trail | Tenant-scoped event requirements for tenant-owned entity types | Reuse atomic audit conventions. |
+| `source_capabilities` | Governed source capability versions | Migration 0067 references `id`, `tenant_id`, `site_id`, `source_id`, `asset_id`, `version`, `status`, `module`; latest approval is ordered by rowid | Reuse capability lifecycle and exact scope as evidence-classification parent. |
+| `source_capability_evidence_classifications` | Immutable classification of a capability | Exact tenant/site/source/asset/capability/version; seven evidence classes; canonical digest field | Reuse. This is evidence classification, not a general model registry. |
+| `source_capability_evidence_classification_events` | Submitted/approved/rejected/revoked classification history | Append-only events; independent reviewer assignment; rowid-based latest event | Reuse lifecycle semantics as a design precedent, not the same tables for model registry. |
+| `tenant_source_reviewers` | Source review assignments | Migration 0067 checks reviewer subject, tenant, site, and active status | Existing assignment is source-review scoped. Do not assume it grants model-registry review authority. |
+
+## Confirmed contract-only objects (not persisted registries)
+
+### Client/site configuration
+
+`apps/api/services/client_configuration.py` defines frozen validation contracts:
+- `TenantProfile` with tenant ID, display name, version, and optional region;
+- `SiteProfile` with site and tenant IDs, display name, version, timezone, optional land area/boundary/country/region, crops, irrigation, energy, and metadata;
+- `ClientConfiguration` binding tenant and site profiles.
+
+The module explicitly says it validates supplied configuration and does not register tenants/sites, authenticate users, infer missing specifications, or persist records. A version string in a Pydantic model is not a persisted immutable revision or proof of approval.
+
+### Equipment capability
+
+`apps/api/services/equipment_capabilities.py` defines frozen contracts for equipment, sensors, ratings, measurement capability, calibration declarations, and a tenant/site-scoped `CapabilityRegistry`. Its module documentation explicitly states that these contracts do not prove device identity, calibration, installation, protocol interoperability, or live connectivity.
+
+Do not treat the in-memory `CapabilityRegistry` as the canonical asset inventory. It can validate a snapshot but does not persist, authenticate, or govern that snapshot.
+
+### Experiment registry
+
+`apps/api/services/experiment_registry.py` validates experiment manifests and computes offline regression metrics. Its module documentation states it does not train models, load datasets, persist records, or certify results. It is not a server-owned model registry.
+
+## What is not yet proven to exist
+
+This read-only pass did not establish:
+1. an immutable site-configuration revision table or a canonical history API;
+2. persisted authoritative crop, land-area, irrigation, energy, or client-domain profile records;
+3. an authoritative equipment capability registry linked to canonical asset IDs with independent verification history;
+4. a persisted server-owned model definition/version registry and lifecycle;
+5. a model-registry-specific reviewer assignment/authorization policy;
+6. a private assessment record table binding evaluator version to exact model, configuration, and evidence digests.
+
+These are gaps in the inspected source, not claims that no related record exists anywhere in the repository or remote environment. The original baseline DDL and all later migrations still require a complete filename/content inventory before any schema change is proposed.
+
+## Design decisions
+
+1. Keep `tenants`, `sites`, `assets`, `sources`, `observations`, `source_capabilities`, and their lifecycle/audit tables canonical.
+2. Do not create parallel tenant, site, or asset identity tables.
+3. A future site configuration revision should reference canonical tenant/site IDs and, where relevant, canonical asset IDs. It must store only the immutable normalized configuration snapshot and provenance necessary to reproduce the assessment.
+4. Equipment capabilities should be linked to existing asset IDs. A profile declaration must not override asset lifecycle state or evidence-based calibration/connectivity verification.
+5. The model registry is a distinct server-owned concern. Model definitions and lifecycle require immutable versions and model-registry-specific independent review; source reviewers must not silently inherit this authority.
+6. No assessment route should accept authoritative client profile or model contract objects from the caller.
+7. Before a migration, retrieve and review the baseline `sites`/`assets` DDL and the complete ordered migrations through 0068; identify all existing history, indexes, triggers, foreign keys, and write paths.
+
+## Remaining read-only verification checklist
+
+- [ ] Retrieve the exact baseline migration defining `sites` and `assets`.
+- [ ] Inventory every migration from 0001 through 0068 in execution order.
+- [ ] Inspect existing asset metadata and source-capability APIs for reusable persisted fields.
+- [ ] Identify any existing site/profile update endpoints and audit semantics.
+- [ ] Confirm how site edits are currently authorized and whether they are append-only or mutable.
+- [ ] Confirm current migration harness and trigger conventions before drafting new DDL.
+
+**Release status:** no migration, remote D1 operation, Access change, secret, Worker deployment, or spend was performed.
