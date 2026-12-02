@@ -76,7 +76,7 @@ This read-only pass did not establish:
 5. a model-registry-specific reviewer assignment/authorization policy;
 6. a private assessment record table binding evaluator version to exact model, configuration, and evidence digests.
 
-These are gaps in the inspected source, not claims that no related record exists anywhere in the repository or remote environment. The original baseline DDL and all later migrations still require a complete filename/content inventory before any schema change is proposed.
+These are gaps in the inspected source, not claims that no related record exists anywhere in the repository or remote environment. The original baseline DDL for sites/assets is now confirmed from migration 0001; the remaining migrations still require a complete filename/content inventory and individual review before any schema change is proposed.
 
 ## Design decisions
 
@@ -100,7 +100,8 @@ The harness has no production D1 binding in `apps/tenant-api/wrangler.toml`; `wo
 - [ ] Obtain a complete per-file inventory and review every migration from 0001 through 0068 in execution order; the harness confirms ordered application but the connector cannot list directory entries.
 - [x] Inspect existing asset metadata and site/asset creation paths for reusable persisted fields; the current create APIs initialize metadata to an empty object and do not persist versioned profiles.
 - [x] Inspect the current tenant Worker site/asset lifecycle and route handlers; no immutable site-profile revision API was established in the inspected paths.
-- [ ] Confirm how site edits are currently authorized and whether they are append-only or mutable.
-- [ ] Confirm current migration harness and trigger conventions before drafting new DDL.
+- [x] Confirm current site write authorization for the inspected handlers: creation and lifecycle transitions derive tenant/actor from the approved identity path and enforce membership/grants. No general site-profile edit endpoint was found in the inspected route set; therefore no existing profile revision or edit semantics can be reused.
+- [x] Confirm migration harness and trigger conventions from the test config, CI workflow, and migrations 0067–0068; new DDL must follow ordered D1 application, restrictive composite FKs, append-only guards, rowid lifecycle ordering where relevant, and atomic audit/idempotency batches.
+- [ ] Complete the individual migration 0001–0068 content review before proposing new DDL.
 
 **Release status:** no migration, remote D1 operation, Access change, secret, Worker deployment, or spend was performed.
