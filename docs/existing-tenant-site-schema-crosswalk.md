@@ -9,12 +9,13 @@ The inventory was performed against the PR #449 source stack at commit `5253ef95
 - `apps/api/migrations/0002_tenant_isolation.sql`
 - `apps/api/migrations/0067_governed_evidence_classification_lifecycle.sql`
 - `apps/api/migrations/0068_governed_evidence_classification_idempotency.sql`
+- `apps/tenant-api/wrangler.d1-test.toml` and `.github/workflows/ci.yml` for the disposable migration harness
 - `apps/api/services/tenant_authorization.py`
 - `apps/api/services/client_configuration.py`
 - `apps/api/services/equipment_capabilities.py`
 - `apps/api/services/experiment_registry.py`
 
-The original baseline migration was subsequently recovered at `apps/api/migrations/0001_initial.sql` (blob `52dd7f9466973250d2ee5012153ee8b494a8fa08`). The exact canonical columns and constraints are now recorded below. The complete ordered filename/content inventory from 0001 through 0068 is still outstanding; do not treat this crosswalk as proof that every intermediate migration has been inspected.
+The original baseline migration was subsequently recovered at `apps/api/migrations/0001_initial.sql` (blob `52dd7f9466973250d2ee5012153ee8b494a8fa08`). The exact canonical columns and constraints are now recorded below. The local D1 harness is confirmed to use `migrations_dir = "../api/migrations"` and CI applies that directory with Wrangler's ordered migration runner before the resolver/lifecycle integration tests. The exact per-file ordered inventory 0001 through 0068 is still outstanding because the repository connector in this pass exposes file fetch/search but not directory listing; successful CI proves the configured chain applies, not that this review inspected every migration's content. Do not treat this crosswalk as a complete migration audit.
 
 ## Existing canonical records
 
@@ -87,10 +88,16 @@ These are gaps in the inspected source, not claims that no related record exists
 6. No assessment route should accept authoritative client profile or model contract objects from the caller.
 7. Before a migration, retrieve and review the baseline `sites`/`assets` DDL and the complete ordered migrations through 0068; identify all existing history, indexes, triggers, foreign keys, and write paths.
 
+## Migration harness and verification evidence
+
+The tenant Worker CI config uses Wrangler D1 migrations from `apps/api/migrations` via `apps/tenant-api/wrangler.d1-test.toml`. The exact test command applies the full migration directory to disposable local D1 before running the trusted evidence resolver, lifecycle, authorization and integration suites. The latest exact-head CI run previously recorded for the classification API stack, `46687712585`, completed all four jobs successfully, including ordered local-D1 migrations and private Worker package readiness. That run is historical evidence for its own tested commit, not a substitute for re-running CI after future migration changes.
+
+The harness has no production D1 binding in `apps/tenant-api/wrangler.toml`; `workers_dev=false`, `preview_urls=false`, no routes, and the D1-test UUID is explicitly a local placeholder. This remains consistent with the deployment hold.
+
 ## Remaining read-only verification checklist
 
 - [x] Retrieve the exact baseline migration defining `sites` and `assets` (`0001_initial.sql`).
-- [ ] Inventory every migration from 0001 through 0068 in execution order.
+- [ ] Obtain a complete per-file inventory and review every migration from 0001 through 0068 in execution order; the harness confirms ordered application but the connector cannot list directory entries.
 - [x] Inspect existing asset metadata and site/asset creation paths for reusable persisted fields; the current create APIs initialize metadata to an empty object and do not persist versioned profiles.
 - [x] Inspect the current tenant Worker site/asset lifecycle and route handlers; no immutable site-profile revision API was established in the inspected paths.
 - [ ] Confirm how site edits are currently authorized and whether they are append-only or mutable.
