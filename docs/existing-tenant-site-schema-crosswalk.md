@@ -15,7 +15,7 @@ The inventory was performed against the PR #449 source stack at commit `5253ef95
 - `apps/api/services/equipment_capabilities.py`
 - `apps/api/services/experiment_registry.py`
 
-The original baseline migration was subsequently recovered at `apps/api/migrations/0001_initial.sql` (blob `52dd7f9466973250d2ee5012153ee8b494a8fa08`). The exact canonical columns and constraints are now recorded below. The local D1 harness is confirmed to use `migrations_dir = "../api/migrations"` and CI applies that directory with Wrangler's ordered migration runner before the resolver/lifecycle integration tests. The exact per-file ordered inventory 0001 through 0068 is still outstanding because the repository connector in this pass exposes file fetch/search but not directory listing; successful CI proves the configured chain applies, not that this review inspected every migration's content. Do not treat this crosswalk as a complete migration audit.
+The original baseline migration was subsequently recovered at `apps/api/migrations/0001_initial.sql` (blob `52dd7f9466973250d2ee5012153ee8b494a8fa08`). The exact canonical columns and constraints are now recorded below. The local D1 harness is confirmed to use `migrations_dir = "../api/migrations"` and CI applies that directory with Wrangler's ordered migration runner before the resolver/lifecycle integration tests. The repository tree is now available and the combined evidence-classification API branch contains 67 migration files spanning 0001–0068; 0009 is absent. The inventory confirms 0005 and 0006 are existing site-configuration history/idempotency migrations. The full per-file content review remains in progress; successful CI proves the configured chain applies, not that every migration has been security-reviewed. Do not treat this crosswalk as a complete migration audit.
 
 ## Existing canonical records
 
@@ -34,9 +34,13 @@ The original baseline migration was subsequently recovered at `apps/api/migratio
 | `source_capability_evidence_classification_events` | Submitted/approved/rejected/revoked classification history | Append-only events; independent reviewer assignment; rowid-based latest event | Reuse lifecycle semantics as a design precedent, not the same tables for model registry. |
 | `tenant_source_reviewers` | Source review assignments | Migration 0067 checks reviewer subject, tenant, site, and active status | Existing assignment is source-review scoped. Do not assume it grants model-registry review authority. |
 
-## Confirmed contract-only objects (not persisted registries)
+## Existing persisted site-configuration history (important correction)
 
-### Client/site configuration
+Migrations `0005_tenant_site_configuration_history.sql` and `0006_site_configuration_idempotency.sql` already create a tenant/site-scoped immutable configuration snapshot ledger and idempotency table. Migration 0005 stores `tenant_id`, `site_id`, sequential `configuration_version`, `schema_id`, canonical JSON snapshot, SHA-256 digest, creator subject, request ID and creation time; it has composite tenant/site FKs, sequential-version guard, immutable snapshot triggers, and append-only review events (`submitted_for_review`, `approved_for_review`, `rejected`, `withdrawn`, `superseded`). Migration 0006 provides per-tenant/subject/idempotency-key request hashes and a one-way pending-to-completed response transition.
+
+The application source also contains `configuration-write-authorization.mjs`, `configuration-write-contract.mjs`, and `configuration-write-persistence.mjs`. The persistence helper performs exact active owner/admin membership and site-create-grant checks, canonicalizes and hashes the payload, validates tenant/site scope, and batches reservation, snapshot, submitted event, audit event and idempotency completion. **However, these modules are not imported or routed by the inspected `apps/tenant-api/src/index.mjs`; no authenticated HTTP endpoint was found invoking `createSiteConfiguration`, and no approve/reject/withdraw review handler was found in the inspected route set.** The DDL event transition trigger does not by itself establish reviewer identity or independent-review authorization. Therefore this is an existing schema and dormant/unwired write implementation, not a proven operational configuration API or an assessment-ready approved configuration source.
+
+### Client/site configuration contracts
 
 `apps/api/services/client_configuration.py` defines frozen validation contracts:
 - `TenantProfile` with tenant ID, display name, version, and optional region;
@@ -69,20 +73,20 @@ The create handlers bind approved dual-identity link records to the actor and ke
 ## What is not yet proven to exist
 
 This read-only pass did not establish:
-1. an immutable site-configuration revision table or a canonical history API;
-2. persisted authoritative crop, land-area, irrigation, energy, or client-domain profile records;
+1. a routed/authenticated configuration snapshot write and history-read API, including independent approval/rejection lifecycle handlers;
+2. proof that configuration snapshots are resolved by a trusted assessment path and that their payload asset references are relationally bound to canonical assets;
 3. an authoritative equipment capability registry linked to canonical asset IDs with independent verification history;
 4. a persisted server-owned model definition/version registry and lifecycle;
 5. a model-registry-specific reviewer assignment/authorization policy;
 6. a private assessment record table binding evaluator version to exact model, configuration, and evidence digests.
 
-These are gaps in the inspected source, not claims that no related record exists anywhere in the repository or remote environment. The original baseline DDL for sites/assets is now confirmed from migration 0001; the remaining migrations still require a complete filename/content inventory and individual review before any schema change is proposed.
+These are gaps in the inspected source, not claims that no related record exists anywhere in the repository or remote environment. The site-configuration schema itself is not missing; its authenticated HTTP integration and trusted-consumption path are the outstanding gaps. The original baseline DDL for sites/assets is now confirmed from migration 0001; the remaining migrations still require a complete filename/content inventory and individual review before any schema change is proposed.
 
 ## Design decisions
 
-1. Keep `tenants`, `sites`, `assets`, `sources`, `observations`, `source_capabilities`, and their lifecycle/audit tables canonical.
+1. Keep `tenants`, `sites`, `assets`, `sources`, `observations`, `source_capabilities`, `tenant_site_configurations`, and their lifecycle/audit tables canonical; do not create a duplicate site-configuration ledger.
 2. Do not create parallel tenant, site, or asset identity tables.
-3. A future site configuration revision should reference canonical tenant/site IDs and, where relevant, canonical asset IDs. It must store only the immutable normalized configuration snapshot and provenance necessary to reproduce the assessment.
+3. Reuse the existing `tenant_site_configurations` ledger. Before connecting it to assessment, verify payload-to-asset references against canonical `assets`, add a trusted history resolver, and implement independent review authorization/handlers; do not create a second configuration revision table.
 4. Equipment capabilities should be linked to existing asset IDs. A profile declaration must not override asset lifecycle state or evidence-based calibration/connectivity verification.
 5. The model registry is a distinct server-owned concern. Model definitions and lifecycle require immutable versions and model-registry-specific independent review; source reviewers must not silently inherit this authority.
 6. No assessment route should accept authoritative client profile or model contract objects from the caller.
@@ -97,11 +101,12 @@ The harness has no production D1 binding in `apps/tenant-api/wrangler.toml`; `wo
 ## Remaining read-only verification checklist
 
 - [x] Retrieve the exact baseline migration defining `sites` and `assets` (`0001_initial.sql`).
-- [ ] Obtain a complete per-file inventory and review every migration from 0001 through 0068 in execution order; the harness confirms ordered application but the connector cannot list directory entries.
+- [x] Obtain the migration filename inventory for 0001–0068; 67 files are present and 0009 is absent.
+- [ ] Review every migration's full content in execution order, including the implications of the missing 0009 number; the harness confirms ordered application but does not replace security review.
 - [x] Inspect existing asset metadata and site/asset creation paths for reusable persisted fields; the current create APIs initialize metadata to an empty object and do not persist versioned profiles.
 - [x] Inspect the current tenant Worker site/asset lifecycle and route handlers; no immutable site-profile revision API was established in the inspected paths.
 - [x] Confirm current site write authorization for the inspected handlers: creation and lifecycle transitions derive tenant/actor from the approved identity path and enforce membership/grants. No general site-profile edit endpoint was found in the inspected route set; therefore no existing profile revision or edit semantics can be reused.
 - [x] Confirm migration harness and trigger conventions from the test config, CI workflow, and migrations 0067–0068; new DDL must follow ordered D1 application, restrictive composite FKs, append-only guards, rowid lifecycle ordering where relevant, and atomic audit/idempotency batches.
-- [ ] Complete the individual migration 0001–0068 content review before proposing new DDL.
+- [ ] Complete the individual migration content review before proposing new DDL; resolve/document the 0009 gap.
 
 **Release status:** no migration, remote D1 operation, Access change, secret, Worker deployment, or spend was performed.
