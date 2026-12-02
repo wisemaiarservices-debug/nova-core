@@ -14,7 +14,7 @@ The inventory was performed against the PR #449 source stack at commit `5253ef95
 - `apps/api/services/equipment_capabilities.py`
 - `apps/api/services/experiment_registry.py`
 
-The full original baseline migration that defines the pre-existing `sites` and `assets` tables was not located in this read-only pass. Therefore, this crosswalk distinguishes confirmed columns/constraints from fields whose base DDL still needs retrieval. Do not infer the complete schema from these partial references.
+The original baseline migration was subsequently recovered at `apps/api/migrations/0001_initial.sql` (blob `52dd7f9466973250d2ee5012153ee8b494a8fa08`). The exact canonical columns and constraints are now recorded below. The complete ordered filename/content inventory from 0001 through 0068 is still outstanding; do not treat this crosswalk as proof that every intermediate migration has been inspected.
 
 ## Existing canonical records
 
@@ -23,8 +23,8 @@ The full original baseline migration that defines the pre-existing `sites` and `
 | `tenants` | Tenant identity and lifecycle | `id`, `display_name`, `status` | Reuse. Do not introduce a second tenant table. |
 | `tenant_memberships` | Tenant membership and role | `tenant_id`, `subject`, `role`, `status`; unique `(tenant_id, subject)` | Reuse for authenticated actors and membership checks; not a model-registry reviewer assignment by itself. |
 | `tenant_resource_grants` | Exact resource/action grants | `tenant_id`, `subject`, `resource_type`, `resource_id`, `action`; wildcard characters forbidden | Reuse exact site-read and asset-read checks. |
-| `sites` | Canonical site identity | Migration 0002 adds `tenant_id`; index `(tenant_id,status)`; tenant insert/update guards require active tenant | Reuse site identity. The complete site profile/history schema is not established by this inventory. |
-| `assets` | Canonical site-owned assets | Migration 0002 adds `tenant_id`; index `(tenant_id,site_id,status)`; tenant/site consistency guards | Reuse asset identity and status. Do not duplicate assets in a new capability registry. |
+| `sites` | Canonical site identity | Migration 0001 defines `id`, `name`, `description`, `latitude`, `longitude`, `timezone`, `status` (`unconfigured`, `active`, `inactive`, `archived`), `metadata_json`, `created_at`, `updated_at`; coordinates must be both null or both present and within geographic bounds. Migration 0002 adds `tenant_id`, `(tenant_id,status)` index, and active-tenant guards. | Reuse site identity. `metadata_json` is mutable row metadata, not immutable configuration history. |
+| `assets` | Canonical site-owned assets | Migration 0001 defines `id`, `site_id`, `name`, `asset_type`, `external_ref`, `status` (`unconfigured`, `active`, `inactive`, `retired`), `metadata_json`, `created_at`, `updated_at`; unique `(id,site_id)` and restrictive site FK. Migration 0002 adds `tenant_id`, `(tenant_id,site_id,status)` index, and tenant/site consistency guards. | Reuse asset identity and status. `metadata_json` is mutable row metadata, not an immutable equipment-capability revision. Do not duplicate assets in a new capability registry. |
 | `sources` | Source identity and site/module scope | `tenant_id`; source site must match tenant when non-null; verified state used by evidence lifecycle | Reuse source identity. |
 | `observations` | Tenant/site/source/optional asset measurements | `tenant_id`; guards enforce tenant/site/source/asset consistency | Reuse observation records and resolver; do not snapshot raw observation rows into a new profile table. |
 | `audit_events` | Audit trail | Tenant-scoped event requirements for tenant-owned entity types | Reuse atomic audit conventions. |
@@ -54,6 +54,17 @@ Do not treat the in-memory `CapabilityRegistry` as the canonical asset inventory
 
 `apps/api/services/experiment_registry.py` validates experiment manifests and computes offline regression metrics. Its module documentation states it does not train models, load datasets, persist records, or certify results. It is not a server-owned model registry.
 
+## Existing write paths and lifecycle boundaries
+
+The tenant Worker source on the evidence-classification stack includes these existing write/read modules:
+
+- `site-creation.mjs`: creates the canonical `sites` row, initial owner site-read grant, grant event, site-created event, and idempotency record in one D1 batch. The request body is deliberately restricted to `name`; it does not accept caller-supplied tenant/site IDs or profile metadata.
+- `asset-registration.mjs`: creates the canonical `assets` row, initial owner asset-read grant, grant event, asset-created event, and idempotency record in one D1 batch. The request body is restricted to `name`, `asset_type`, and optional `external_ref`; it initializes `metadata_json='{}'` and status `unconfigured`.
+- `site-lifecycle.mjs`: records deactivate/reactivate events in `tenant_site_lifecycle_events`; it checks active tenant, owner/admin membership and exact site-read grant. This is lifecycle status history, not configuration revision history.
+- `index.mjs`: exposes canonical site and asset reads through `RESOURCE_SQL`, and imports the site/asset creation and lifecycle handlers. This confirms existing site/asset resource APIs, but the source inspected here does not establish a profile-edit endpoint that writes versioned configuration snapshots.
+
+The create handlers bind approved dual-identity link records to the actor and keep identity/resource scope server-derived. Any future configuration write path must preserve that model, and must not overload site lifecycle events or mutable `metadata_json` as the configuration revision ledger.
+
 ## What is not yet proven to exist
 
 This read-only pass did not establish:
@@ -78,10 +89,10 @@ These are gaps in the inspected source, not claims that no related record exists
 
 ## Remaining read-only verification checklist
 
-- [ ] Retrieve the exact baseline migration defining `sites` and `assets`.
+- [x] Retrieve the exact baseline migration defining `sites` and `assets` (`0001_initial.sql`).
 - [ ] Inventory every migration from 0001 through 0068 in execution order.
-- [ ] Inspect existing asset metadata and source-capability APIs for reusable persisted fields.
-- [ ] Identify any existing site/profile update endpoints and audit semantics.
+- [x] Inspect existing asset metadata and site/asset creation paths for reusable persisted fields; the current create APIs initialize metadata to an empty object and do not persist versioned profiles.
+- [x] Inspect the current tenant Worker site/asset lifecycle and route handlers; no immutable site-profile revision API was established in the inspected paths.
 - [ ] Confirm how site edits are currently authorized and whether they are append-only or mutable.
 - [ ] Confirm current migration harness and trigger conventions before drafting new DDL.
 
