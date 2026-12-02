@@ -181,30 +181,30 @@ def test_configuration_review_event_rowid_cannot_be_backdated_or_skipped_forward
     db = database()
     insert_configuration(db)
     db.execute(
-        \"\"\"INSERT INTO tenant_site_configuration_events
+        """INSERT INTO tenant_site_configuration_events
            (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
            VALUES ('submitted','cfg-a','tenant-a','site-a',
-                   'submitted_for_review','operator-a','req-1')\"\"\"
+                   'submitted_for_review','operator-a','req-1')"""
     )
 
     # A forward jump must not become the latest state by explicit rowid.
     with pytest.raises(sqlite3.IntegrityError, match="rowid must be monotonic"):
         db.execute(
-            \"\"\"INSERT INTO tenant_site_configuration_events
+            """INSERT INTO tenant_site_configuration_events
                (rowid, id, configuration_id, tenant_id, site_id, event_type,
                 actor_subject, request_id)
                VALUES (100,'injected-forward','cfg-a','tenant-a','site-a',
-                       'approved_for_review','reviewer-a','req-2')\"\"\"
+                       'approved_for_review','reviewer-a','req-2')"""
         )
 
     # A backdated event must not be allowed to reorder the lifecycle either.
     with pytest.raises(sqlite3.IntegrityError, match="rowid must be monotonic"):
         db.execute(
-            \"\"\"INSERT INTO tenant_site_configuration_events
+            """INSERT INTO tenant_site_configuration_events
                (rowid, id, configuration_id, tenant_id, site_id, event_type,
                 actor_subject, request_id)
                VALUES (0,'injected-backward','cfg-a','tenant-a','site-a',
-                       'approved_for_review','reviewer-a','req-3')\"\"\"
+                       'approved_for_review','reviewer-a','req-3')"""
         )
 
     # Failed attempts roll back completely; the ordinary next event remains valid.
@@ -212,10 +212,10 @@ def test_configuration_review_event_rowid_cannot_be_backdated_or_skipped_forward
         "SELECT COUNT(*) FROM tenant_site_configuration_events"
     ).fetchone() == (1,)
     db.execute(
-        \"\"\"INSERT INTO tenant_site_configuration_events
+        """INSERT INTO tenant_site_configuration_events
            (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
            VALUES ('approved','cfg-a','tenant-a','site-a',
-                   'approved_for_review','reviewer-a','req-4')\"\"\"
+                   'approved_for_review','reviewer-a','req-4')"""
     )
     assert db.execute(
         "SELECT event_type FROM tenant_site_configuration_events ORDER BY rowid DESC LIMIT 1"
