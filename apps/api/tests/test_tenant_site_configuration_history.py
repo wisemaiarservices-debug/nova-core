@@ -18,7 +18,10 @@ def database():
         "0003_internal_request_nonces.sql",
         "0004_tenant_ownership_immutability.sql",
         "0005_tenant_site_configuration_history.sql",
+        "0006_site_configuration_idempotency.sql",
         "0069_site_configuration_event_rowid_order.sql",
+        "0070_site_configuration_idempotency_guards.sql",
+        "0071_site_configuration_active_site_guard.sql",
     ):
         db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
     db.executemany(
@@ -26,7 +29,7 @@ def database():
         [("tenant-a", "Tenant A"), ("tenant-b", "Tenant B")],
     )
     db.executemany(
-        "INSERT INTO sites (id, tenant_id, name) VALUES (?, ?, ?)",
+        "INSERT INTO sites (id, tenant_id, name, status) VALUES (?, ?, ?, 'active')",
         [("site-a", "tenant-a", "A"), ("site-b", "tenant-b", "B")],
     )
     return db
@@ -220,3 +223,16 @@ def test_configuration_review_event_rowid_cannot_be_backdated_or_skipped_forward
     assert db.execute(
         "SELECT event_type FROM tenant_site_configuration_events ORDER BY rowid DESC LIMIT 1"
     ).fetchone() == ("approved_for_review",)
+
+
+
+def test_configuration_snapshot_requires_active_site():
+    db = database()
+    db.execute("UPDATE sites SET status='inactive' WHERE id='site-a'")
+    with pytest.raises(sqlite3.IntegrityError, match="active site"):
+        insert_configuration(db)
+    db.execute("UPDATE sites SET status='active' WHERE id='site-a'")
+    insert_configuration(db)
+    assert db.execute(
+        "SELECT COUNT(*) FROM tenant_site_configurations WHERE id='cfg-a'"
+    ).fetchone() == (1,)
