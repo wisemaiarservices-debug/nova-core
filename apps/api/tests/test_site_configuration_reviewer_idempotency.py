@@ -129,6 +129,7 @@ def test_idempotency_key_is_scoped_to_tenant_and_actor():
 @pytest.mark.parametrize(
     ("column", "replacement"),
     [
+        ("tenant_id", "tenant-b"),
         ("actor_subject", "owner-b"),
         ("idempotency_key", "key-b"),
         ("operation", "revoke_reviewer"),
@@ -139,6 +140,9 @@ def test_idempotency_key_is_scoped_to_tenant_and_actor():
 def test_completed_record_cannot_rebind_immutable_request_scope(column, replacement):
     db = database()
     insert_pending(db)
+    db.execute(
+        "INSERT INTO tenants (id, display_name, status) VALUES ('tenant-b', 'Tenant B', 'active')"
+    )
     db.execute(
         """UPDATE tenant_site_configuration_reviewer_idempotency
            SET status='completed', response_json='{"status":"active"}'
@@ -153,10 +157,10 @@ def test_completed_record_cannot_rebind_immutable_request_scope(column, replacem
         )
 
     assert db.execute(
-        """SELECT actor_subject, idempotency_key, operation, request_sha256, resource_id,
+        """SELECT tenant_id, actor_subject, idempotency_key, operation, request_sha256, resource_id,
                   status, response_json
            FROM tenant_site_configuration_reviewer_idempotency"""
     ).fetchone() == (
-        "owner-a", "key-a", "assign_reviewer", "a" * 64, "assignment-a",
+        "tenant-a", "owner-a", "key-a", "assign_reviewer", "a" * 64, "assignment-a",
         "completed", '{"status":"active"}',
     )
