@@ -118,3 +118,24 @@ test("classification creation route rejects extra caller-controlled scope fields
   assert.equal((await response.json()).error, "classification_request_invalid");
   assert.equal(db.batchCalls.length, 0);
 });
+
+
+const eventRouteCases = [
+  ["approve", { reason: "approve route accepts no caller reason" }],
+  ["reject", {}],
+  ["revoke", { reason: "valid reason", actor_subject: "attacker-controlled" }],
+];
+
+for (const [eventType, invalidBody] of eventRouteCases) {
+  test(`authenticated classification ${eventType} route rejects an invalid body before lifecycle writes`, async () => {
+    const db = new ClassificationRouteDB();
+    const path = `/internal/v1/tenants/${TENANT}/sites/${SITE}/source-evidence-classifications/classification-a/${eventType}`;
+    const response = await worker.fetch(
+      await signedRequest(path, invalidBody, `classification-${eventType}-invalid`),
+      env(db));
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).error, "classification_event_request_invalid");
+    assert.equal(db.batchCalls.length, 0);
+    assert.equal(db.calls.some(call => call.sql.includes("source_capability_evidence_classification_events")), false);
+  });
+}
