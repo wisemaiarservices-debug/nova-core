@@ -321,16 +321,22 @@ const replayedApproval = await recordGovernedEvidenceClassificationEvent({
 assert.equal(replayedApproval.replayed, true);
 
 // A stored idempotency response must not bypass current reviewer authority.
-sqlite.prepare("UPDATE tenant_memberships SET status='revoked' WHERE tenant_id=? AND subject=?")
-  .run("tenant-http-a", "ci-measurement-reviewer");
+const reviewerSiteGrant = sqlite.prepare(
+  "SELECT id,tenant_id,subject,resource_type,resource_id,action FROM tenant_resource_grants " +
+  "WHERE tenant_id=? AND subject=? AND resource_type='site' AND resource_id=? AND action='read'"
+).get("tenant-http-a", "ci-measurement-reviewer", "site-http-a");
+assert.ok(reviewerSiteGrant, "reviewer fixture must have an exact site-read grant");
+sqlite.prepare("DELETE FROM tenant_resource_grants WHERE id=?").run(reviewerSiteGrant.id);
 await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
   eventType: "approved", idempotencyKey: "classification-api-approve-key",
   requestId: "classification-api-approve-after-revocation", cryptoProvider: webcrypto,
 }), /classification_review_denied/);
-sqlite.prepare("UPDATE tenant_memberships SET status='active' WHERE tenant_id=? AND subject=?")
-  .run("tenant-http-a", "ci-measurement-reviewer");
+sqlite.prepare(
+  "INSERT INTO tenant_resource_grants (id,tenant_id,subject,resource_type,resource_id,action) VALUES (?,?,?,?,?,?)"
+).run(reviewerSiteGrant.id, reviewerSiteGrant.tenant_id, reviewerSiteGrant.subject,
+  reviewerSiteGrant.resource_type, reviewerSiteGrant.resource_id, reviewerSiteGrant.action);
 
 const revokedClassification = await recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
