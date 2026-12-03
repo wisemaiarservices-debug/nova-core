@@ -22,6 +22,7 @@ def database():
         "0069_site_configuration_event_rowid_order.sql",
         "0070_site_configuration_idempotency_guards.sql",
         "0071_site_configuration_active_site_guard.sql",
+        "0072_site_configuration_reviewer_assignment.sql",
     ):
         db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
     db.executemany(
@@ -235,4 +236,124 @@ def test_configuration_snapshot_requires_active_site():
     insert_configuration(db)
     assert db.execute(
         "SELECT COUNT(*) FROM tenant_site_configurations WHERE id='cfg-a'"
+    ).fetchone() == (1,)
+
+
+
+def seed_configuration_review_authority(db):
+    db.executemany(
+        "INSERT INTO tenant_memberships (id, tenant_id, subject, role, status) VALUES (?, 'tenant-a', ?, ?, 'active')",
+        [("membership-admin", "admin-a", "tenant_admin"),
+         ("membership-reviewer", "reviewer-a", "analyst"),
+         ("membership-creator", "operator-a", "operator")],
+    )
+    db.execute(
+        "INSERT INTO tenant_resource_grants (id, tenant_id, subject, resource_type, resource_id, action) VALUES ('grant-reviewer-site','tenant-a','reviewer-a','site','site-a','read')"
+    )
+
+
+def assign_configuration_reviewer(db):
+    db.execute(
+        """INSERT INTO tenant_site_configuration_reviewers
+           (id, tenant_id, site_id, reviewer_subject, status, assigned_by_subject, evidence_ref)
+           VALUES ('assignment-a','tenant-a','site-a','reviewer-a','active','admin-a','assignment-evidence')"""
+    )
+    db.execute(
+        """INSERT INTO tenant_site_configuration_reviewer_events
+           (id, assignment_id, tenant_id, site_id, reviewer_subject, actor_subject,
+            event_type, evidence_ref, request_id)
+           VALUES ('assignment-event-a','assignment-a','tenant-a','site-a','reviewer-a',
+                   'admin-a','assigned','assignment-evidence','assignment-request')"""
+    )
+
+
+def test_configuration_reviewer_assignment_requires_active_independent_tenant_member():
+    db = database()
+    seed_configuration_review_authority(db)
+    with pytest.raises(sqlite3.IntegrityError, match="not authorized"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_reviewers
+               (id, tenant_id, site_id, reviewer_subject, status, assigned_by_subject, evidence_ref)
+               VALUES ('bad-assignment','tenant-a','site-a','missing-member','active','admin-a','evidence')"""
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="not authorized"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_reviewers
+               (id, tenant_id, site_id, reviewer_subject, status, assigned_by_subject, evidence_ref)
+               VALUES ('self-assignment','tenant-a','site-a','admin-a','active','admin-a','evidence')"""
+        )
+    assign_configuration_reviewer(db)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_reviewers
+               (id, tenant_id, site_id, reviewer_subject, status, assigned_by_subject, evidence_ref)
+               VALUES ('duplicate-active','tenant-a','site-a','reviewer-a','active','admin-a','evidence')"""
+        )
+
+
+def test_configuration_approval_requires_assigned_reviewer_site_read_and_no_self_review():
+    db = database()
+    seed_configuration_review_authority(db)
+    insert_configuration(db)
+    db.execute(
+        """INSERT INTO tenant_site_configuration_events
+           (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+           VALUES ('submit','cfg-a','tenant-a','site-a','submitted_for_review','operator-a','submit-request')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="independent assigned reviewer"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_events
+               (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+               VALUES ('unassigned-approval','cfg-a','tenant-a','site-a','approved_for_review','admin-a','review-request')"""
+        )
+    assign_configuration_reviewer(db)
+    with pytest.raises(sqlite3.IntegrityError, match="independent assigned reviewer"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_events
+               (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+               VALUES ('self-approval','cfg-a','tenant-a','site-a','approved_for_review','operator-a','review-request')"""
+        )
+    db.execute(
+        """INSERT INTO tenant_site_configuration_events
+           (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+           VALUES ('reviewer-approval','cfg-a','tenant-a','site-a','approved_for_review','reviewer-a','review-request')"""
+    )
+
+
+def test_configuration_reviewer_revocation_is_terminal_and_events_are_immutable():
+    db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
+    db.execute(
+        """INSERT INTO tenant_site_configuration_reviewer_events
+           (id, assignment_id, tenant_id, site_id, reviewer_subject, actor_subject,
+            event_type, evidence_ref, reason, request_id)
+           VALUES ('revoke-event','assignment-a','tenant-a','site-a','reviewer-a',
+                   'admin-a','revoked','revocation-evidence','Role ended','revoke-request')"""
+    )
+    db.execute(
+        "UPDATE tenant_site_configuration_reviewers SET status='revoked' WHERE id='assignment-a'"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="revocation only"):
+        db.execute(
+            "UPDATE tenant_site_configuration_reviewers SET status='active' WHERE id='assignment-a'"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="cannot be deleted"):
+        db.execute("DELETE FROM tenant_site_configuration_reviewer_events WHERE id='assignment-event-a'")
+
+
+def test_configuration_reviewer_event_rowid_cannot_be_injected():
+    db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
+    with pytest.raises(sqlite3.IntegrityError, match="rowid must be monotonic"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_reviewer_events
+               (rowid, id, assignment_id, tenant_id, site_id, reviewer_subject,
+                actor_subject, event_type, evidence_ref, request_id)
+               VALUES (100,'injected','assignment-a','tenant-a','site-a','reviewer-a',
+                       'admin-a','revoked','evidence','bad-request')"""
+        )
+    assert db.execute(
+        "SELECT COUNT(*) FROM tenant_site_configuration_reviewer_events"
     ).fetchone() == (1,)
