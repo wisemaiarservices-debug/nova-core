@@ -88,14 +88,15 @@ export async function createGovernedEvidenceClassification({
   const requestDigest = await digestFor(request, cryptoProvider);
   const ledgerScope = "tenant_id=? AND site_id=? AND capability_id=? AND actor_subject=? AND idempotency_key=?";
   const ledgerValues = [tenantId, siteId, capabilityId, principalSubject, idempotencyKey];
+  // Re-authorize every retry before returning a stored response. Idempotency
+  // preserves operation identity; it does not preserve revoked authority.
+  await requireCreator(db, tenantId, siteId, principalSubject);
   const prior = await one(db.prepare(
     "SELECT request_sha256,response_json FROM source_capability_evidence_classification_create_requests WHERE " +
     ledgerScope + " LIMIT 2"
   ).bind(...ledgerValues), "classification_storage_unavailable");
   const recovered = replay(prior, requestDigest);
   if (recovered) return recovered;
-
-  await requireCreator(db, tenantId, siteId, principalSubject);
   const capability = await one(db.prepare(
     "SELECT c.id,c.tenant_id,c.site_id,c.source_id,c.asset_id,c.version,c.status,src.verification_status " +
     "FROM source_capabilities c JOIN sources src ON src.id=c.source_id AND src.tenant_id=c.tenant_id " +
@@ -200,20 +201,20 @@ export async function recordGovernedEvidenceClassificationEvent({
   const requestDigest = await digestFor(request, cryptoProvider);
   const scope = "tenant_id=? AND site_id=? AND classification_id=? AND actor_subject=? AND idempotency_key=?";
   const values = [tenantId, siteId, classificationId, principalSubject, idempotencyKey];
-  const prior = await one(db.prepare(
-    "SELECT request_sha256,response_json FROM source_capability_evidence_classification_event_requests WHERE " +
-    scope + " LIMIT 2"
-  ).bind(...values), "classification_storage_unavailable");
-  const recovered = replay(prior, requestDigest);
-  if (recovered) return recovered;
-
   const classification = await one(db.prepare(
     "SELECT id,tenant_id,site_id,source_id,capability_id,capability_version,classification_sha256,created_by_subject " +
     "FROM source_capability_evidence_classifications WHERE id=? AND tenant_id=? AND site_id=? LIMIT 2"
   ).bind(classificationId, tenantId, siteId), "classification_storage_unavailable");
   if (!classification) throw new Error("classification_not_found");
   if (classification.created_by_subject === principalSubject) throw new Error("classification_independent_review_required");
+  // A replay must still satisfy current reviewer authority and independence.
   await requireReviewer(db, tenantId, siteId, principalSubject);
+  const prior = await one(db.prepare(
+    "SELECT request_sha256,response_json FROM source_capability_evidence_classification_event_requests WHERE " +
+    scope + " LIMIT 2"
+  ).bind(...values), "classification_storage_unavailable");
+  const recovered = replay(prior, requestDigest);
+  if (recovered) return recovered;
   const latest = await one(db.prepare(
     "SELECT event_type FROM source_capability_evidence_classification_events WHERE classification_id=? ORDER BY rowid DESC LIMIT 1"
   ).bind(classificationId), "classification_storage_unavailable");
