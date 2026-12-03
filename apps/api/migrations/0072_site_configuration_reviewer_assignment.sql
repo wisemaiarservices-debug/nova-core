@@ -152,6 +152,14 @@ WHEN NEW.event_type IN ('approved_for_review', 'rejected')
         AND g.resource_id = r.site_id AND g.action = 'read'
       WHERE r.tenant_id = NEW.tenant_id AND r.site_id = NEW.site_id
         AND r.reviewer_subject = NEW.actor_subject AND r.status = 'active'
+        AND EXISTS (
+          SELECT 1 FROM tenant_site_configuration_reviewer_events latest
+          WHERE latest.assignment_id = r.id AND latest.event_type = 'assigned'
+            AND latest.rowid = (
+              SELECT MAX(e.rowid) FROM tenant_site_configuration_reviewer_events e
+              WHERE e.assignment_id = r.id
+            )
+        )
     )
   )
 BEGIN
