@@ -460,3 +460,27 @@ def test_configuration_review_authority_requires_latest_assignment_event_and_sto
                VALUES ('approval-after-revocation','cfg-b','tenant-a','site-a',
                        'approved_for_review','reviewer-a','review-b')"""
         )
+
+
+def test_configuration_reviewer_event_rowid_rejects_backward_injection():
+    db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
+
+    # A lower explicit rowid must not reorder the assignment lifecycle.
+    with pytest.raises(sqlite3.IntegrityError, match="rowid must be monotonic"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_reviewer_events
+               (rowid, id, assignment_id, tenant_id, site_id, reviewer_subject,
+                actor_subject, event_type, evidence_ref, request_id)
+               VALUES (0,'injected-backward','assignment-a','tenant-a','site-a',
+                       'reviewer-a','admin-a','revoked','evidence','backdated-request')"""
+        )
+
+    # The rejected insert rolls back, leaving the legitimate assignment event latest.
+    assert db.execute(
+        "SELECT COUNT(*) FROM tenant_site_configuration_reviewer_events"
+    ).fetchone() == (1,)
+    assert db.execute(
+        "SELECT event_type FROM tenant_site_configuration_reviewer_events ORDER BY rowid DESC LIMIT 1"
+    ).fetchone() == ("assigned",)
