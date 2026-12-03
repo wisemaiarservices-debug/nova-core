@@ -297,6 +297,47 @@ def test_configuration_reviewer_assignment_requires_active_independent_tenant_me
         )
 
 
+def test_configuration_review_requires_active_tenant_and_site_at_review_time():
+    db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
+    insert_configuration(db, config_id="cfg-a", version="v1")
+    insert_configuration(db, config_id="cfg-b", version="v2")
+    for config_id in ("cfg-a", "cfg-b"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_events
+               (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+               VALUES (?, ?, 'tenant-a', 'site-a', 'submitted_for_review', 'operator-a', ?)""",
+            ("submit-" + config_id, config_id, "submit-" + config_id),
+        )
+
+    db.execute("UPDATE sites SET status='inactive' WHERE id='site-a'")
+    with pytest.raises(sqlite3.IntegrityError, match="independent assigned reviewer"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_events
+               (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+               VALUES ('inactive-site-approval','cfg-a','tenant-a','site-a',
+                       'approved_for_review','reviewer-a','review-inactive-site')"""
+        )
+    db.execute("UPDATE sites SET status='active' WHERE id='site-a'")
+
+    db.execute("UPDATE tenants SET status='suspended' WHERE id='tenant-a'")
+    with pytest.raises(sqlite3.IntegrityError, match="independent assigned reviewer"):
+        db.execute(
+            """INSERT INTO tenant_site_configuration_events
+               (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+               VALUES ('suspended-tenant-rejection','cfg-b','tenant-a','site-a',
+                       'rejected','reviewer-a','review-suspended-tenant')"""
+        )
+    db.execute("UPDATE tenants SET status='active' WHERE id='tenant-a'")
+    db.execute(
+        """INSERT INTO tenant_site_configuration_events
+           (id, configuration_id, tenant_id, site_id, event_type, actor_subject, request_id)
+           VALUES ('active-site-approval','cfg-a','tenant-a','site-a',
+                   'approved_for_review','reviewer-a','review-active')"""
+    )
+
+
 def test_configuration_approval_requires_assigned_reviewer_site_read_and_no_self_review():
     db = database()
     seed_configuration_review_authority(db)
