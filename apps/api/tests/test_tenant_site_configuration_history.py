@@ -104,6 +104,8 @@ def test_content_hash_is_lowercase_sha256_and_configuration_is_json_object():
 
 def test_approval_is_an_append_only_review_event_not_activation():
     db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
     insert_configuration(db)
     db.execute(
         """INSERT INTO tenant_site_configuration_events
@@ -130,6 +132,8 @@ def test_approval_is_an_append_only_review_event_not_activation():
 
 def test_review_events_must_follow_a_valid_append_only_state_transition():
     db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
     insert_configuration(db)
     with pytest.raises(sqlite3.IntegrityError, match="invalid configuration review state"):
         db.execute(
@@ -183,6 +187,8 @@ def test_invalid_version_and_unknown_fields_are_rejected_by_database_contract():
 
 def test_configuration_review_event_rowid_cannot_be_backdated_or_skipped_forward():
     db = database()
+    seed_configuration_review_authority(db)
+    assign_configuration_reviewer(db)
     insert_configuration(db)
     db.execute(
         """INSERT INTO tenant_site_configuration_events
