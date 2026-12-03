@@ -319,6 +319,19 @@ const replayedApproval = await recordGovernedEvidenceClassificationEvent({
   requestId: "classification-api-approve-retry", cryptoProvider: webcrypto,
 });
 assert.equal(replayedApproval.replayed, true);
+
+// A stored idempotency response must not bypass current reviewer authority.
+sqlite.prepare("UPDATE tenant_memberships SET status='revoked' WHERE tenant_id=? AND subject=?")
+  .run("tenant-http-a", "ci-measurement-reviewer");
+await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-approve-key",
+  requestId: "classification-api-approve-after-revocation", cryptoProvider: webcrypto,
+}), /classification_review_denied/);
+sqlite.prepare("UPDATE tenant_memberships SET status='active' WHERE tenant_id=? AND subject=?")
+  .run("tenant-http-a", "ci-measurement-reviewer");
+
 const revokedClassification = await recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
