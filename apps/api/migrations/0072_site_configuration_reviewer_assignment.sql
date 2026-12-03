@@ -140,7 +140,13 @@ CREATE TRIGGER site_configuration_review_independent_reviewer_guard
 BEFORE INSERT ON tenant_site_configuration_events
 WHEN NEW.event_type IN ('approved_for_review', 'rejected')
   AND (
-    NEW.actor_subject = (SELECT c.created_by_subject FROM tenant_site_configurations c
+    NOT EXISTS (
+      SELECT 1 FROM tenants t
+      JOIN sites s ON s.tenant_id = t.id
+      WHERE t.id = NEW.tenant_id AND t.status = 'active'
+        AND s.id = NEW.site_id AND s.status = 'active'
+    )
+    OR NEW.actor_subject = (SELECT c.created_by_subject FROM tenant_site_configurations c
                          WHERE c.id = NEW.configuration_id AND c.tenant_id = NEW.tenant_id
                            AND c.site_id = NEW.site_id)
     OR NOT EXISTS (
