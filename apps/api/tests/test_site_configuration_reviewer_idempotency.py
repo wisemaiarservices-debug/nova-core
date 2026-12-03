@@ -35,8 +35,8 @@ def insert_pending(db, *, key="key-a"):
     db.execute(
         """INSERT INTO tenant_site_configuration_reviewer_idempotency
            (tenant_id, actor_subject, idempotency_key, operation, request_sha256,
-            assignment_id, status)
-           VALUES ('tenant-a', 'owner-a', ?, 'assign', ?, 'assignment-a', 'pending')""",
+            resource_id, status)
+           VALUES ('tenant-a', 'owner-a', ?, 'assign_reviewer', ?, 'assignment-a', 'pending')""",
         (key, "a" * 64),
     )
 
@@ -47,8 +47,8 @@ def test_direct_completed_insert_is_rejected():
         db.execute(
             """INSERT INTO tenant_site_configuration_reviewer_idempotency
                (tenant_id, actor_subject, idempotency_key, operation, request_sha256,
-                assignment_id, status, response_json)
-               VALUES ('tenant-a', 'owner-a', 'forged', 'assign', ?, 'assignment-a',
+                resource_id, status, response_json)
+               VALUES ('tenant-a', 'owner-a', 'forged', 'assign_reviewer', ?, 'assignment-a',
                        'completed', '{"status":"active"}')""",
             ("a" * 64,),
         )
@@ -117,8 +117,8 @@ def test_idempotency_key_is_scoped_to_tenant_and_actor():
     db.execute(
         """INSERT INTO tenant_site_configuration_reviewer_idempotency
            (tenant_id, actor_subject, idempotency_key, operation, request_sha256,
-            assignment_id, status)
-           VALUES ('tenant-a', 'owner-b', 'key-a', 'assign', ?, 'assignment-b', 'pending')""",
+            resource_id, status)
+           VALUES ('tenant-a', 'owner-b', 'key-a', 'assign_reviewer', ?, 'assignment-b', 'pending')""",
         ("b" * 64,),
     )
     assert db.execute(
