@@ -30,7 +30,8 @@ const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
 sqlite.exec(`
   INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES
     ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active'),
-    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active');
+    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active'),
+    ('membership-classification-reviewer','tenant-http-a','ci-measurement-reviewer','viewer','active');
 
   INSERT INTO observation_reviewers
     (tenant_id,site_id,reviewer_subject,reviewer_role,status,assigned_by_subject,assignment_evidence_ref)
@@ -319,7 +320,7 @@ const createdClassification = await createGovernedEvidenceClassification({
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
   requestId: "classification-api-create-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
-  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  supabaseIdentity: { issuer: "https://supabase.example", subject: "supabase-subject-1" },
   cryptoProvider: webcrypto,
 });
 assert.equal(createdClassification.replayed, false);
@@ -409,6 +410,29 @@ await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
   supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-reviewer-subject" },
   cryptoProvider: webcrypto,
 }), /classification_lifecycle_conflict/);
+
+// Revoking the actor's dual-identity link also blocks replay of a previously
+// successful idempotent response, even when membership and site grant remain active.
+const linkRevokeAt = new Date().toISOString();
+sqlite.prepare(`INSERT INTO tenant_identity_link_events
+  (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+   actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-reviewer-revoked',
+    'identity-link-classification-reviewer','revoked','approved','revoked','tenant-http-a',
+    'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+    'CI identity-link revocation test','request-classification-reviewer-revoked')`).run();
+sqlite.prepare(`UPDATE tenant_identity_link_requests
+  SET status='revoked',decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+      decided_by_cloudflare_subject='ci-link-approver',reason='CI identity-link revocation test',
+      decided_at=? WHERE id='identity-link-classification-reviewer'`).run(linkRevokeAt);
+await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-approve-key",
+  requestId: "classification-api-approve-after-link-revocation", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
+}), /classification_identity_link_required/);
 
 const valid = await resolveTrustedEvidence({ ...base, observationId: "obs-trusted-resolver-valid" });
 assert.equal(valid.ok, true, JSON.stringify(valid));
