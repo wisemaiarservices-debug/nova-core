@@ -493,8 +493,8 @@ const raceDb = {
             // Simulate another in-flight request having committed the same
             // idempotency response before the identity link was revoked.
             return { results: [{
-              request_sha256: raceBatchStatements[4].args[6],
-              response_json: raceBatchStatements[4].args[11],
+              request_sha256: raceBatchStatements[4].values()[6],
+              response_json: raceBatchStatements[4].values()[11],
             }] };
           } };
         },
