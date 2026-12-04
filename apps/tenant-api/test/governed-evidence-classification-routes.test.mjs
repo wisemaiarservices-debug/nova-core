@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, createHmac, webcrypto } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign, webcrypto } from "node:crypto";
 globalThis.crypto ??= webcrypto;
 import worker from "../src/index.mjs";
 
@@ -10,6 +10,25 @@ const SUBJECT = "classification-owner";
 const TENANT = "tenant-a";
 const SITE = "site-a";
 const CAPABILITY = "capability-a";
+const SUPABASE_ISSUER = "https://supabase.example/auth/v1";
+const { privateKey: supabasePrivateKey, publicKey: supabasePublicKey } =
+  generateKeyPairSync("rsa", { modulusLength: 2048 });
+const supabaseJwk = { ...supabasePublicKey.export({ format: "jwk" }),
+  kid: "classification-test-key", use: "sig", alg: "RS256", key_ops: ["verify"] };
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async () => new Response(JSON.stringify({ keys: [supabaseJwk] }), {
+  status: 200, headers: { "content-type": "application/json" },
+});
+test.after(() => { globalThis.fetch = originalFetch; });
+function supabaseToken(subject = "supabase-classification-owner") {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = encode({ alg: "RS256", typ: "JWT", kid: "classification-test-key" });
+  const payload = encode({ iss: SUPABASE_ISSUER, aud: "authenticated", sub: subject,
+    role: "authenticated", iat: now, exp: now + 300 });
+  const input = header + "." + payload;
+  return input + "." + sign("RSA-SHA256", Buffer.from(input), supabasePrivateKey).toString("base64url");
+}
 
 class ClassificationRouteDB {
   constructor() { this.calls = []; this.batchCalls = []; this.ledger = null; }
@@ -21,6 +40,8 @@ class ClassificationRouteDB {
           sql, args,
           async all() {
             db.calls.push({ sql, args });
+            if (sql.includes("FROM tenant_identity_link_requests"))
+              return { results: [{ id: "identity-link-route" }] };
             if (sql.includes("FROM tenant_memberships m JOIN tenants t")) {
               if (sql.includes("JOIN sites s ON s.tenant_id=m.tenant_id AND s.id=?"))
                 return { results: [{ role: "tenant_admin" }] };
@@ -65,7 +86,7 @@ class ClassificationRouteDB {
   }
 }
 
-async function signedRequest(path, body, requestId, idempotencyKey = "classification-route-key") {
+async function signedRequest(path, body, requestId, idempotencyKey = "classification-route-key", token = supabaseToken()) {
   const method = "POST";
   const bodyText = JSON.stringify(body);
   const headers = new Headers({
@@ -78,18 +99,34 @@ async function signedRequest(path, body, requestId, idempotencyKey = "classifica
     "x-nova-idempotency-key": idempotencyKey,
     "x-nova-body-sha256": createHash("sha256").update(bodyText).digest("hex"),
   });
+  if (token !== null) {
+    headers.set("x-nova-supabase-access-token", token);
+    headers.set("x-nova-supabase-token-sha256", createHash("sha256").update(token).digest("hex"));
+  }
   const canonical = JSON.stringify(["POST", path, SUBJECT, ISSUER, "aud",
     headers.get("x-nova-gateway-issued-at"), requestId,
-    headers.get("x-nova-body-sha256"), null, idempotencyKey]);
+    headers.get("x-nova-body-sha256"), headers.get("x-nova-supabase-token-sha256"), idempotencyKey]);
   headers.set("x-nova-internal-signature",
     createHmac("sha256", SECRET).update(canonical).digest("hex"));
   return new Request("https://private.internal" + path, { method, headers, body: bodyText });
 }
 function env(db) {
   return { ACCESS_ISSUER: ISSUER, ACCESS_AUDIENCE: "aud",
-    INTERNAL_AUTH_SECRET: SECRET, DB: db };
+    INTERNAL_AUTH_SECRET: SECRET, SUPABASE_AUTH_ISSUER: SUPABASE_ISSUER,
+    SUPABASE_AUTH_AUDIENCE: "authenticated", DB: db };
 }
 const createPath = `/internal/v1/tenants/${TENANT}/sites/${SITE}/source-capabilities/${CAPABILITY}/evidence-classification`;
+
+test("classification routes reject missing independently verified Supabase identity", async () => {
+  const db = new ClassificationRouteDB();
+  const response = await worker.fetch(
+    await signedRequest(createPath, { evidence_class: "field_observation" },
+      "classification-route-missing-supabase", "classification-route-key", null),
+    env(db));
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "supabase_identity_required");
+  assert.equal(db.batchCalls.length, 0);
+});
 
 test("authenticated classification creation route writes one atomic governed record", async () => {
   const db = new ClassificationRouteDB();
