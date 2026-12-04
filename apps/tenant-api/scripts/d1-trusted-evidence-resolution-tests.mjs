@@ -186,10 +186,10 @@ classificationAudit("classification-ci-original-revoke-audit", "ci-measurement-r
   "classification-ci-original", revokeRequest);
 sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
   (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
-   actor_subject,event_type,reviewed_classification_sha256,reason,request_id)
+   actor_subject,event_type,reviewed_classification_sha256,reason,request_id,actor_identity_link_id)
   VALUES ('classification-ci-original-revoked','classification-ci-original',
     'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
-    'ci-measurement-reviewer','revoked',?,'CI lifecycle replacement test',?)`)
+    'ci-measurement-reviewer','revoked',?,'CI lifecycle replacement test',?,'identity-link-classification-reviewer')`)
   .run(classificationDigest, revokeRequest);
 createClassification("classification-ci-replacement", "provider_observation");
 approveClassification("classification-ci-replacement");
