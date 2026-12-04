@@ -30,8 +30,7 @@ const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
 sqlite.exec(`
   INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES
     ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active'),
-    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active'),
-    ('membership-classification-reviewer','tenant-http-a','ci-measurement-reviewer','viewer','active');
+    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active');
 
   INSERT INTO observation_reviewers
     (tenant_id,site_id,reviewer_subject,reviewer_role,status,assigned_by_subject,assignment_evidence_ref)
