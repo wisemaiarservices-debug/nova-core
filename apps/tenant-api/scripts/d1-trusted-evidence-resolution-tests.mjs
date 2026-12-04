@@ -30,7 +30,8 @@ const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
 sqlite.exec(`
   INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES
     ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active'),
-    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active');
+    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active'),
+    ('membership-classification-race-owner','tenant-http-a','ci-race-human','tenant_owner','active');
 
   INSERT INTO observation_reviewers
     (tenant_id,site_id,reviewer_subject,reviewer_role,status,assigned_by_subject,assignment_evidence_ref)
@@ -122,6 +123,49 @@ sqlite.exec(`
       decided_by_cloudflare_subject='ci-link-approver',
       reason='Independent CI owner approval',decided_at=${quote(nowIso)}
   WHERE id='identity-link-classification-reviewer';
+
+  INSERT INTO tenant_identity_link_challenges
+    (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     challenge_sha256,status,created_at,expires_at,consumed_at,request_id)
+  VALUES ('challenge-classification-race-owner','https://supabase.example/auth/v1',
+    'supabase-race-subject','https://nova-ci.cloudflareaccess.com','ci-race-human',
+    '${"e".repeat(64)}','consumed',${quote(nowIso)},${quote(iso(600000))},
+    ${quote(nowIso)},'request-classification-race-challenge');
+
+  INSERT INTO tenant_identity_link_requests
+    (id,challenge_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     status,tenant_id,request_id)
+  VALUES ('identity-link-classification-race-owner','challenge-classification-race-owner',
+    'https://supabase.example/auth/v1','supabase-race-subject',
+    'https://nova-ci.cloudflareaccess.com','ci-race-human','pending',NULL,
+    'request-classification-race-link');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-race-requested',
+    'identity-link-classification-race-owner','requested',NULL,'pending',NULL,
+    'https://nova-ci.cloudflareaccess.com','ci-race-human',
+    'CI race identity link','request-classification-race-requested');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-race-approved',
+    'identity-link-classification-race-owner','approved','pending','approved','tenant-http-a',
+    'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+    'Independent CI owner approval','request-classification-race-approved');
+
+  UPDATE tenant_identity_link_requests
+  SET status='approved',tenant_id='tenant-http-a',
+      decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+      decided_by_cloudflare_subject='ci-link-approver',
+      reason='Independent CI owner approval',decided_at=${quote(nowIso)}
+  WHERE id='identity-link-classification-race-owner';
+
+  INSERT INTO tenant_resource_grants
+    (id,tenant_id,subject,resource_type,resource_id,action)
+  VALUES ('grant-classification-race-site','tenant-http-a','ci-race-human','site','site-http-a','read');
 `);
 
 const classificationDigest = "c".repeat(64);
@@ -443,14 +487,14 @@ const raceDb = {
     sqlite.prepare(`INSERT INTO tenant_identity_link_events
       (id,link_request_id,event_type,previous_status,new_status,tenant_id,
        actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
-      VALUES ('identity-link-trusted-resolver-race-revoked',
-        'identity-link-trusted-resolver','revoked','approved','revoked','tenant-http-a',
+      VALUES ('identity-link-classification-race-revoked',
+        'identity-link-classification-race-owner','revoked','approved','revoked','tenant-http-a',
         'https://nova-ci.cloudflareaccess.com','ci-link-approver',
         'CI atomic race test','request-identity-link-race-revoked')`).run();
     sqlite.prepare(`UPDATE tenant_identity_link_requests
       SET status='revoked',decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
           decided_by_cloudflare_subject='ci-link-approver',reason='CI atomic race test',
-          decided_at=? WHERE id='identity-link-trusted-resolver'`).run(raceLinkRevokeAt);
+          decided_at=? WHERE id='identity-link-classification-race-owner'`).run(raceLinkRevokeAt);
     return classificationApiDb.batch(statements);
   },
 };
@@ -459,10 +503,10 @@ const beforeRaceAudit = sqlite.prepare(
 ).get().n;
 await assert.rejects(() => createGovernedEvidenceClassification({
   db: raceDb, tenantId: "tenant-http-a", siteId: "site-http-a",
-  capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
+  capabilityId: "capability-http-a", principalSubject: "ci-race-human",
   evidenceClass: "model_estimate", idempotencyKey: "classification-api-race-key",
   requestId: "classification-api-race-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
-  supabaseIdentity: { issuer: "https://supabase.example", subject: "supabase-subject-1" },
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-race-subject" },
   cryptoProvider: webcrypto,
 }), /currently approved creator identity link/);
 assert.equal(sqlite.prepare(
