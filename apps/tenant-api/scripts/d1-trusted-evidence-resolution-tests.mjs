@@ -433,6 +433,45 @@ await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
   cryptoProvider: webcrypto,
 }), /classification_identity_link_required/);
 
+// Simulate the identity link being revoked after the helper's authorization
+// lookup but immediately before the atomic D1 batch. The insert trigger must
+// abort the entire batch and leave neither classification nor audit residue.
+const raceLinkRevokeAt = new Date().toISOString();
+const raceDb = {
+  prepare: (...args) => classificationApiDb.prepare(...args),
+  async batch(statements) {
+    sqlite.prepare(`INSERT INTO tenant_identity_link_events
+      (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+       actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+      VALUES ('identity-link-trusted-resolver-race-revoked',
+        'identity-link-trusted-resolver','revoked','approved','revoked','tenant-http-a',
+        'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+        'CI atomic race test','request-identity-link-race-revoked')`).run();
+    sqlite.prepare(`UPDATE tenant_identity_link_requests
+      SET status='revoked',decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+          decided_by_cloudflare_subject='ci-link-approver',reason='CI atomic race test',
+          decided_at=? WHERE id='identity-link-trusted-resolver'`).run(raceLinkRevokeAt);
+    return classificationApiDb.batch(statements);
+  },
+};
+const beforeRaceAudit = sqlite.prepare(
+  "SELECT COUNT(*) AS n FROM audit_events WHERE action='source_capability_evidence_classification.created'"
+).get().n;
+await assert.rejects(() => createGovernedEvidenceClassification({
+  db: raceDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
+  evidenceClass: "model_estimate", idempotencyKey: "classification-api-race-key",
+  requestId: "classification-api-race-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example", subject: "supabase-subject-1" },
+  cryptoProvider: webcrypto,
+}), /currently approved creator identity link/);
+assert.equal(sqlite.prepare(
+  "SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE capability_id='capability-http-a' AND evidence_class='model_estimate'"
+).get().n, 0);
+assert.equal(sqlite.prepare(
+  "SELECT COUNT(*) AS n FROM audit_events WHERE action='source_capability_evidence_classification.created'"
+).get().n, beforeRaceAudit);
+
 const valid = await resolveTrustedEvidence({ ...base, observationId: "obs-trusted-resolver-valid" });
 assert.equal(valid.ok, true, JSON.stringify(valid));
 assert.equal(valid.purpose, "analytics");
