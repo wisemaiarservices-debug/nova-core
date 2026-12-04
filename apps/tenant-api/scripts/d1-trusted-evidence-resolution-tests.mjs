@@ -481,9 +481,30 @@ await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
 // lookup but immediately before the atomic D1 batch. The insert trigger must
 // abort the entire batch and leave neither classification nor audit residue.
 const raceLinkRevokeAt = new Date().toISOString();
+let raceBatchStatements = null;
+let raceBatchAttempted = false;
 const raceDb = {
-  prepare: (...args) => classificationApiDb.prepare(...args),
+  prepare(...args) {
+    if (raceBatchAttempted && String(args[0]).includes(
+      "FROM source_capability_evidence_classification_create_requests")) {
+      return {
+        bind() {
+          return { async all() {
+            // Simulate another in-flight request having committed the same
+            // idempotency response before the identity link was revoked.
+            return { results: [{
+              request_sha256: raceBatchStatements[4].args[6],
+              response_json: raceBatchStatements[4].args[11],
+            }] };
+          } };
+        },
+      };
+    }
+    return classificationApiDb.prepare(...args);
+  },
   async batch(statements) {
+    raceBatchStatements = statements;
+    raceBatchAttempted = true;
     sqlite.prepare(`INSERT INTO tenant_identity_link_events
       (id,link_request_id,event_type,previous_status,new_status,tenant_id,
        actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
@@ -508,7 +529,7 @@ await assert.rejects(() => createGovernedEvidenceClassification({
   requestId: "classification-api-race-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
   supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-race-subject" },
   cryptoProvider: webcrypto,
-}), /currently approved creator identity link/);
+}), /classification_identity_link_required/);
 assert.equal(sqlite.prepare(
   "SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE capability_id='capability-http-a' AND evidence_class='model_estimate'"
 ).get().n, 0);
