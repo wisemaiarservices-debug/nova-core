@@ -1711,7 +1711,7 @@ export default {
             if (message === "classification_request_invalid" || message === "classification_event_request_invalid") return error(message, 422);
             if (["classification_authorization_denied", "classification_review_denied", "classification_capability_not_eligible",
               "classification_not_found", "classification_independent_review_required", "classification_lifecycle_conflict",
-              "classification_identity_link_required"].includes(message)) return error("not_found", 404);
+              "classification_identity_link_required", "classification_identity_link_changed"].includes(message)) return error("not_found", 404);
             console.error("governed evidence classification operation failed", { code: message.startsWith("classification_") ? message : "classification_storage_unavailable" });
             return error("storage_unavailable", 503);
           }
