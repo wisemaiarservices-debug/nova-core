@@ -183,6 +183,13 @@ export async function createGovernedEvidenceClassification({
   try {
     assertBatch(await db.batch(statements), 5, "classification_atomic_write_failed");
   } catch (cause) {
+    // A concurrent idempotent success must not be replayed if authority was
+    // revoked after this attempt's preflight but before its failed batch.
+    await requireCreator(db, tenantId, siteId, principalSubject);
+    const currentIdentityLinkId = await requireApprovedIdentityLink(
+      db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity);
+    if (currentIdentityLinkId !== identityLinkId)
+      throw new Error("classification_identity_link_changed");
     const raced = await one(db.prepare(
       "SELECT request_sha256,response_json FROM source_capability_evidence_classification_create_requests WHERE " +
       ledgerScope + " LIMIT 2"
@@ -276,6 +283,18 @@ export async function recordGovernedEvidenceClassificationEvent({
   try {
     assertBatch(await db.batch(statements), 3, "classification_atomic_write_failed");
   } catch (cause) {
+    // Recheck reviewer authority and the exact dual-identity mapping before
+    // recovering a concurrent idempotent response after a failed batch.
+    const currentClassification = await one(db.prepare(
+      "SELECT created_by_subject FROM source_capability_evidence_classifications WHERE id=? AND tenant_id=? AND site_id=? LIMIT 2"
+    ).bind(classificationId, tenantId, siteId), "classification_storage_unavailable");
+    if (!currentClassification || currentClassification.created_by_subject === principalSubject)
+      throw new Error("classification_review_denied");
+    await requireReviewer(db, tenantId, siteId, principalSubject);
+    const currentIdentityLinkId = await requireApprovedIdentityLink(
+      db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity);
+    if (currentIdentityLinkId !== identityLinkId)
+      throw new Error("classification_identity_link_changed");
     const raced = await one(db.prepare(
       "SELECT request_sha256,response_json FROM source_capability_evidence_classification_event_requests WHERE " +
       scope + " LIMIT 2"
