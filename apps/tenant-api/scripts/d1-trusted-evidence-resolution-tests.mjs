@@ -354,7 +354,7 @@ const base = {
   siteId: "site-http-a",
   principalSubject: "ci-human-subject",
   requestId: "trusted-resolver-ci-request",
-  supabaseIssuer: "https://supabase.example/auth/v1",
+  supabaseIssuer: "https://supabase.example",
   supabaseSubject: "supabase-subject-1",
   accessIssuer: "https://nova-ci.cloudflareaccess.com",
   accessSubject: "ci-human-subject",
