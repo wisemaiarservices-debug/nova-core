@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { webcrypto } from "node:crypto";
+import { webcrypto, generateKeyPairSync, sign } from "node:crypto";
+import tenantApi from "../src/index.mjs";
+import gateway from "../../tenant-gateway/src/index.mjs";
+globalThis.crypto ??= webcrypto;
 import { resolveTrustedEvidence } from "../src/trusted-evidence-resolution.mjs";
 import { createGovernedEvidenceClassification, recordGovernedEvidenceClassificationEvent } from "../src/governed-evidence-classification-lifecycle.mjs";
 
@@ -261,6 +264,10 @@ function d1(db) {
         bind(...args) { values = args; return this; },
         values() { return values; },
         async all() { return { results: db.prepare(sql).all(...values) }; },
+        async run() {
+          const result = db.prepare(sql).run(...values);
+          return { success: true, meta: { changes: Number(result.changes) } };
+        },
       };
     },
     async batch(statements) {
@@ -555,6 +562,115 @@ assert.deepEqual(stale, { ok: false, reason: "evidence_not_current" });
 
 const future = await resolveTrustedEvidence({ ...base, now: iso(-120000), requestId: "trusted-resolver-future", observationId: "obs-trusted-resolver-future" });
 assert.deepEqual(future, { ok: false, reason: "evidence_not_current" });
+
+// Full authenticated path: public gateway -> signed private Service Binding ->
+// tenant Worker -> the same ordered disposable D1 SQLite database.
+const httpReviewer = "ci-http-reviewer";
+const httpSupabaseReviewer = "supabase-http-reviewer";
+sqlite.prepare("INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES (?,?,?,?,?)")
+  .run("membership-classification-http-reviewer","tenant-http-a",httpReviewer,"viewer","active");
+sqlite.prepare("INSERT INTO tenant_resource_grants (id,tenant_id,subject,resource_type,resource_id,action) VALUES (?,?,?,?,?,?)")
+  .run("grant-classification-http-reviewer-site","tenant-http-a",httpReviewer,"site","site-http-a","read");
+sqlite.prepare("INSERT INTO tenant_source_reviewers (tenant_id,site_id,reviewer_subject,status,assigned_by_subject,evidence_ref) VALUES (?,?,?,'active',?,?)")
+  .run("tenant-http-a","site-http-a",httpReviewer,"ci-human-subject","fixture:http-reviewer-assignment");
+
+const reviewerChallenge = "challenge-classification-http-reviewer";
+const reviewerLink = "identity-link-classification-http-reviewer";
+sqlite.prepare("INSERT INTO tenant_identity_link_challenges (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,challenge_sha256,status,created_at,expires_at,consumed_at,request_id) VALUES (?,?,?,?,?,?,'consumed',?,?,?,?)")
+  .run(reviewerChallenge,"https://supabase.example",httpSupabaseReviewer,"https://nova-ci.cloudflareaccess.com",httpReviewer,"b".repeat(64),nowIso,iso(600000),nowIso,"request-http-reviewer-challenge");
+sqlite.prepare("INSERT INTO tenant_identity_link_requests (id,challenge_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,status,tenant_id,request_id) VALUES (?,?,?,?,?,?,'pending',NULL,?)")
+  .run(reviewerLink,reviewerChallenge,"https://supabase.example",httpSupabaseReviewer,"https://nova-ci.cloudflareaccess.com",httpReviewer,"request-http-reviewer-link");
+sqlite.prepare("INSERT INTO tenant_identity_link_events (id,link_request_id,event_type,previous_status,new_status,tenant_id,actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id) VALUES (?,?, 'requested',NULL,'pending',NULL,?,?,?,?)")
+  .run("http-reviewer-link-requested",reviewerLink,"https://nova-ci.cloudflareaccess.com",httpReviewer,"HTTP integration reviewer fixture","request-http-reviewer-requested");
+sqlite.prepare("INSERT INTO tenant_identity_link_events (id,link_request_id,event_type,previous_status,new_status,tenant_id,actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id) VALUES (?,?, 'approved','pending','approved',?,?,?, ?,?)")
+  .run("http-reviewer-link-approved",reviewerLink,"tenant-http-a","https://nova-ci.cloudflareaccess.com","ci-link-approver","HTTP integration reviewer fixture","request-http-reviewer-approved");
+sqlite.prepare("UPDATE tenant_identity_link_requests SET status='approved',tenant_id=?,decided_by_cloudflare_issuer=?,decided_by_cloudflare_subject=?,reason=?,decided_at=? WHERE id=?")
+  .run("tenant-http-a","https://nova-ci.cloudflareaccess.com","ci-link-approver","HTTP integration reviewer fixture",nowIso,reviewerLink);
+
+const accessKeys = generateKeyPairSync("rsa",{modulusLength:2048});
+const supabaseKeys = generateKeyPairSync("rsa",{modulusLength:2048});
+const accessKid = "nova-ci-http-access";
+const supabaseKid = "nova-ci-http-supabase";
+const accessJwk = {...accessKeys.publicKey.export({format:"jwk"}),kid:accessKid,use:"sig",alg:"RS256",key_ops:["verify"]};
+const supabaseJwk = {...supabaseKeys.publicKey.export({format:"jwk"}),kid:supabaseKid,use:"sig",alg:"RS256",key_ops:["verify"]};
+const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+const issueJwt = (privateKey,kid,claims) => {
+  const input=encode({alg:"RS256",typ:"JWT",kid})+"."+encode(claims);
+  return input+"."+sign("RSA-SHA256",Buffer.from(input),privateKey).toString("base64url");
+};
+const httpNow = Math.floor(Date.now()/1000);
+const accessIssuer = "https://nova-ci.cloudflareaccess.com";
+const accessAudience = "nova-ci-tenant-api";
+const supabaseIssuer = "https://supabase.example";
+const accessToken = subject => issueJwt(accessKeys.privateKey,accessKid,{iss:accessIssuer,aud:[accessAudience],sub:subject,iat:httpNow-5,exp:httpNow+300});
+const supabaseToken = subject => issueJwt(supabaseKeys.privateKey,supabaseKid,{iss:supabaseIssuer,aud:"authenticated",sub:subject,role:"authenticated",iat:httpNow-5,exp:httpNow+300});
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async input => {
+  const url=String(input);
+  if(url===accessIssuer+"/cdn-cgi/access/certs") return new Response(JSON.stringify({keys:[accessJwk]}),{status:200});
+  if(url===supabaseIssuer+"/.well-known/jwks.json") return new Response(JSON.stringify({keys:[supabaseJwk]}),{status:200});
+  throw new Error("unexpected network request in local authenticated integration: "+url);
+};
+try {
+  const apiEnv={ACCESS_ISSUER:accessIssuer,ACCESS_AUDIENCE:accessAudience,
+    INTERNAL_AUTH_SECRET:"test-only-internal-secret-with-32-bytes-minimum",
+    SUPABASE_AUTH_ISSUER:supabaseIssuer,SUPABASE_AUTH_AUDIENCE:"authenticated",DB:d1(sqlite)};
+  const gatewayEnv={ACCESS_ISSUER:accessIssuer,ACCESS_AUDIENCE:accessAudience,
+    INTERNAL_AUTH_SECRET:apiEnv.INTERNAL_AUTH_SECRET,
+    TENANT_API:{fetch:request=>tenantApi.fetch(request,apiEnv)}};
+  const send=async(subject,supabaseSubject,path,body,key)=>{
+    const response=await gateway.fetch(new Request("https://nova-ci-gateway.example"+path,{
+      method:"POST",headers:{"Cf-Access-Jwt-Assertion":accessToken(subject),
+        Authorization:"Bearer "+supabaseToken(supabaseSubject),"Idempotency-Key":key,
+        "Content-Type":"application/json",Cookie:"must-not-cross-private-service-binding=session"},
+      body:JSON.stringify(body)}),gatewayEnv);
+    return {response,body:await response.json()};
+  };
+  const createPath="/api/v1/tenants/tenant-http-a/sites/site-http-a/source-capabilities/capability-http-a/evidence-classification";
+  const ownerSubject="ci-human-subject", ownerSupabase="supabase-subject-1";
+  const createOne=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"field_observation"},"http-classification-create-one");
+  assert.equal(createOne.response.status,201,JSON.stringify(createOne.body));
+  assert.equal(createOne.body.data.status,"submitted");
+  assert.equal(createOne.body.replayed,false);
+  const classificationOne=createOne.body.data.classification_id;
+  const createReplay=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"field_observation"},"http-classification-create-one");
+  assert.equal(createReplay.response.status,200,JSON.stringify(createReplay.body));
+  assert.equal(createReplay.body.replayed,true);
+  assert.equal(createReplay.body.data.classification_id,classificationOne);
+  const createConflict=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"model_estimate"},"http-classification-create-one");
+  assert.equal(createConflict.response.status,409,JSON.stringify(createConflict.body));
+  const actionPath=(id,action)=>"/api/v1/tenants/tenant-http-a/sites/site-http-a/source-evidence-classifications/"+id+"/"+action;
+  const approveOne=await send(httpReviewer,httpSupabaseReviewer,actionPath(classificationOne,"approve"),{},"http-classification-approve-one");
+  assert.equal(approveOne.response.status,201,JSON.stringify(approveOne.body));
+  assert.equal(approveOne.body.data.event_type,"approved");
+  const approveReplay=await send(httpReviewer,httpSupabaseReviewer,actionPath(classificationOne,"approve"),{},"http-classification-approve-one");
+  assert.equal(approveReplay.response.status,200,JSON.stringify(approveReplay.body));
+  assert.equal(approveReplay.body.replayed,true);
+  const createTwo=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"provider_observation"},"http-classification-create-two");
+  assert.equal(createTwo.response.status,201,JSON.stringify(createTwo.body));
+  const reject=await send(httpReviewer,httpSupabaseReviewer,actionPath(createTwo.body.data.classification_id,"reject"),{reason:"HTTP integration rejection"},"http-classification-reject-two");
+  assert.equal(reject.response.status,201,JSON.stringify(reject.body));
+  assert.equal(reject.body.data.event_type,"rejected");
+  const createThree=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"satellite_derived"},"http-classification-create-three");
+  assert.equal(createThree.response.status,201,JSON.stringify(createThree.body));
+  const approveThree=await send(httpReviewer,httpSupabaseReviewer,actionPath(createThree.body.data.classification_id,"approve"),{},"http-classification-approve-three");
+  assert.equal(approveThree.response.status,201,JSON.stringify(approveThree.body));
+  const revoke=await send(httpReviewer,httpSupabaseReviewer,actionPath(createThree.body.data.classification_id,"revoke"),{reason:"HTTP integration terminal revocation"},"http-classification-revoke-three");
+  assert.equal(revoke.response.status,201,JSON.stringify(revoke.body));
+  assert.equal(revoke.body.data.event_type,"revoked");
+  const revokeReplay=await send(httpReviewer,httpSupabaseReviewer,actionPath(createThree.body.data.classification_id,"revoke"),{reason:"HTTP integration terminal revocation"},"http-classification-revoke-three");
+  assert.equal(revokeReplay.response.status,200,JSON.stringify(revokeReplay.body));
+  assert.equal(revokeReplay.body.replayed,true);
+  const auditCount=sqlite.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE entity_type='source_capability_evidence_classification' AND entity_id IN (?,?,?)")
+    .get(classificationOne,createTwo.body.data.classification_id,createThree.body.data.classification_id).n;
+  assert.equal(auditCount,8);
+  const eventCount=sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_events WHERE classification_id IN (?,?,?)")
+    .get(classificationOne,createTwo.body.data.classification_id,createThree.body.data.classification_id).n;
+  assert.equal(eventCount,7);
+  console.log("Authenticated gateway -> private tenant Worker -> disposable D1 lifecycle passed: create, exact replay, changed-payload conflict, approve/replay, reject, approve/revoke/replay, with persisted audit and event counts.");
+} finally {
+  globalThis.fetch=originalFetch;
+}
 
 console.log("Trusted evidence resolver executed against the ordered disposable local-D1 SQLite database: exact identity link, membership, site/observation grants, latest verification, approved capability, verified evidence digest, analytics rights, retention and freshness checks passed.");
 sqlite.close();
