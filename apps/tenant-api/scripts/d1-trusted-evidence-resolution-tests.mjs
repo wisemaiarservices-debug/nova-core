@@ -370,7 +370,7 @@ const createdClassification = await createGovernedEvidenceClassification({
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
   requestId: "classification-api-create-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
-  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  supabaseIdentity: { issuer: "https://supabase.example", subject: "supabase-subject-1" },
   cryptoProvider: webcrypto,
 });
 assert.equal(createdClassification.replayed, false);
@@ -385,7 +385,7 @@ const replayedClassification = await createGovernedEvidenceClassification({
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
   requestId: "classification-api-create-retry", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
-  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  supabaseIdentity: { issuer: "https://supabase.example", subject: "supabase-subject-1" },
   cryptoProvider: webcrypto,
 });
 assert.equal(replayedClassification.replayed, true);
@@ -395,7 +395,7 @@ await assert.rejects(() => createGovernedEvidenceClassification({
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "model_estimate", idempotencyKey: "classification-api-create-key",
   requestId: "classification-api-create-conflict", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
-  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  supabaseIdentity: { issuer: "https://supabase.example", subject: "supabase-subject-1" },
   cryptoProvider: webcrypto,
 }), /classification_idempotency_conflict/);
 assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE capability_id='capability-http-a' AND evidence_class='scenario_simulation'").get().n, 1);
