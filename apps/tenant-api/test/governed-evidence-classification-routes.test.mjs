@@ -86,12 +86,12 @@ class ClassificationRouteDB {
   }
 }
 
-async function signedRequest(path, body, requestId, idempotencyKey = "classification-route-key", token = supabaseToken()) {
+async function signedRequest(path, body, requestId, idempotencyKey = "classification-route-key", token = supabaseToken(), principalSubject = SUBJECT) {
   const method = "POST";
   const bodyText = JSON.stringify(body);
   const headers = new Headers({
     "content-type": "application/json",
-    "x-nova-verified-subject": SUBJECT,
+    "x-nova-verified-subject": principalSubject,
     "x-nova-verified-issuer": ISSUER,
     "x-nova-verified-audience": "aud",
     "x-nova-gateway-issued-at": String(Math.floor(Date.now() / 1000)),
@@ -103,7 +103,7 @@ async function signedRequest(path, body, requestId, idempotencyKey = "classifica
     headers.set("x-nova-supabase-access-token", token);
     headers.set("x-nova-supabase-token-sha256", createHash("sha256").update(token).digest("hex"));
   }
-  const canonical = JSON.stringify(["POST", path, SUBJECT, ISSUER, "aud",
+  const canonical = JSON.stringify(["POST", path, principalSubject, ISSUER, "aud",
     headers.get("x-nova-gateway-issued-at"), requestId,
     headers.get("x-nova-body-sha256"), headers.get("x-nova-supabase-token-sha256"), idempotencyKey]);
   headers.set("x-nova-internal-signature",
@@ -155,3 +155,83 @@ test("classification creation route rejects extra caller-controlled scope fields
   assert.equal((await response.json()).error, "classification_request_invalid");
   assert.equal(db.batchCalls.length, 0);
 });
+
+
+class ClassificationEventRouteDB {
+  constructor(previousEvent) {
+    this.previousEvent = previousEvent;
+    this.calls = [];
+    this.batchCalls = [];
+    this.ledger = null;
+  }
+  prepare(sql) {
+    const db = this;
+    return {
+      bind(...args) {
+        return {
+          sql, args,
+          async all() {
+            db.calls.push({ sql, args });
+            if (sql.includes("FROM tenant_identity_link_requests"))
+              return { results: [{ id: "identity-link-reviewer" }] };
+            if (sql.includes("FROM tenant_memberships m JOIN tenants t"))
+              return { results: [{ subject: "classification-reviewer", role: "viewer" }] };
+            if (sql.includes("FROM tenant_resource_grants"))
+              return { results: [{ allowed: 1 }] };
+            if (sql.includes("FROM tenant_source_reviewers"))
+              return { results: [{ allowed: 1 }] };
+            if (sql.includes("FROM source_capability_evidence_classifications"))
+              return { results: [{
+                id: "classification-a", tenant_id: TENANT, site_id: SITE,
+                source_id: "source-a", capability_id: CAPABILITY, capability_version: 1,
+                classification_sha256: "a".repeat(64), created_by_subject: SUBJECT,
+              }] };
+            if (sql.includes("source_capability_evidence_classification_event_requests"))
+              return { results: db.ledger ? [db.ledger] : [] };
+            if (sql.includes("FROM source_capability_evidence_classification_events"))
+              return { results: [{ event_type: db.previousEvent }] };
+            throw new Error("unexpected classification event route SQL: " + sql);
+          },
+          async run() {
+            db.calls.push({ sql, args });
+            if (sql.includes("INSERT INTO internal_request_nonces")) return { meta: { changes: 1 } };
+            throw new Error("unexpected classification event route write SQL: " + sql);
+          },
+        };
+      },
+    };
+  }
+  async batch(statements) {
+    this.batchCalls.push(statements);
+    assert.equal(statements.length, 3);
+    const ledger = statements[2];
+    this.ledger = { request_sha256: ledger.args[7], response_json: ledger.args[10] };
+    return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+  }
+}
+
+for (const scenario of [
+  { action: "approve", previous: "submitted", body: {}, expected: "approved" },
+  { action: "reject", previous: "submitted", body: { reason: "Evidence scope needs correction" }, expected: "rejected" },
+  { action: "revoke", previous: "approved", body: { reason: "Evidence approval is no longer valid" }, expected: "revoked" },
+]) {
+  test(`authenticated classification ${scenario.action} route records an atomic reviewer event`, async () => {
+    const db = new ClassificationEventRouteDB(scenario.previous);
+    const path = `/internal/v1/tenants/${TENANT}/sites/${SITE}/source-evidence-classifications/classification-a/${scenario.action}`;
+    const response = await worker.fetch(
+      await signedRequest(path, scenario.body, `classification-route-${scenario.action}`,
+        `classification-${scenario.action}-key`, supabaseToken("supabase-classification-reviewer"),
+        "classification-reviewer"),
+      env(db));
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(body.data.event_type, scenario.expected);
+    assert.equal(body.data.status, scenario.expected);
+    assert.equal(body.replayed, false);
+    assert.equal(db.batchCalls.length, 1);
+    assert.equal(db.batchCalls[0].length, 3);
+    assert.equal(db.batchCalls[0][0].sql.includes("INSERT INTO audit_events"), true);
+    assert.equal(db.batchCalls[0][1].sql.includes("INSERT INTO source_capability_evidence_classification_events"), true);
+    assert.equal(db.batchCalls[0][2].sql.includes("INSERT INTO source_capability_evidence_classification_event_requests"), true);
+  });
+}
