@@ -1689,7 +1689,11 @@ export default {
                 cloudflareIssuer: issuer, supabaseIdentity: verifiedSupabaseIdentity,
               });
             } else {
-              const eventType = evidenceClassificationEvent[4];
+              const eventType = ({
+                approve: "approved",
+                reject: "rejected",
+                revoke: "revoked",
+              })[evidenceClassificationEvent[4]];
               const requiresReason = eventType === "rejected" || eventType === "revoked";
               if (!onlyKeys(draftBody, requiresReason ? ["reason"] : []) ||
                   (requiresReason && (typeof draftBody.reason !== "string" || draftBody.reason.length < 1 ||
