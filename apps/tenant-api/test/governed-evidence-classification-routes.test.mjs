@@ -228,8 +228,8 @@ for (const scenario of [
         `classification-${scenario.action}-key`, supabaseToken("supabase-classification-reviewer"),
         "classification-reviewer"),
       env(db));
-    assert.equal(response.status, 201);
-    const body = await response.json();
+    const body = await response.clone().json();
+    assert.equal(response.status, 201, JSON.stringify(body));
     assert.equal(body.data.event_type, scenario.expected);
     assert.equal(body.data.status, scenario.expected);
     assert.equal(body.replayed, false);
