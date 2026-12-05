@@ -176,8 +176,13 @@ class ClassificationEventRouteDB {
               return { results: [{ id: "identity-link-reviewer" }] };
             if (sql.includes("FROM tenant_memberships m JOIN tenants t"))
               return { results: [{ subject: "classification-reviewer", role: "viewer" }] };
-            if (sql.includes("FROM tenant_resource_grants"))
-              return { results: [{ allowed: 1 }] };
+            if (sql.includes("FROM tenant_resource_grants")) {
+              if (sql.includes("SELECT 1 AS allowed")) return { results: [{ allowed: 1 }] };
+              return { results: [{
+                subject: "classification-reviewer", tenant_id: TENANT, resource_type: "site",
+                resource_id: SITE, action: "read",
+              }] };
+            }
             if (sql.includes("FROM tenant_source_reviewers"))
               return { results: [{ allowed: 1 }] };
             if (sql.includes("FROM source_capability_evidence_classifications"))
