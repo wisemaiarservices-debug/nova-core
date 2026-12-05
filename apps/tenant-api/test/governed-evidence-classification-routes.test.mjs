@@ -229,7 +229,7 @@ for (const scenario of [
         "classification-reviewer"),
       env(db));
     const body = await response.clone().json();
-    assert.equal(response.status, 201, JSON.stringify(body));
+    assert.equal(response.status, 201, JSON.stringify({ body, calls: db.calls.map(call => call.sql) }));
     assert.equal(body.data.event_type, scenario.expected);
     assert.equal(body.data.status, scenario.expected);
     assert.equal(body.replayed, false);
