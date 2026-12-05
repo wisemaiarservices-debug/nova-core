@@ -1125,6 +1125,29 @@ test("times out and cancels a stalled streamed gateway request body", async () =
 });
 
 
+test("classification gateway routes require Supabase authorization before forwarding", async () => {
+  let forwarded = false;
+  const gateway = createGateway({ verifyAccessToken: async () => ({
+    subject: "classification-operator", issuer: "https://example.cloudflareaccess.com", audience: "aud",
+  }) });
+  const response = await gateway.fetch(new Request(
+    "https://gateway.test/api/v1/tenants/tenant-a/sites/site-a/source-capabilities/capability-a/evidence-classification",
+    { method: "POST", body: JSON.stringify({ evidence_class: "field_observation" }), headers: {
+      "content-type": "application/json", "Cf-Access-Jwt-Assertion": "valid",
+      "Idempotency-Key": "classification-route-key",
+    } }), {
+      ACCESS_ISSUER: "https://example.cloudflareaccess.com", ACCESS_AUDIENCE: "aud",
+      INTERNAL_AUTH_SECRET: "test-only-internal-secret-with-32-bytes-minimum",
+      TENANT_API: { fetch: async () => {
+        forwarded = true;
+        return new Response("{}", { headers: { "content-type": "application/json" } });
+      } },
+    });
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "supabase_authorization_required");
+  assert.equal(forwarded, false);
+});
+
 test("routes governed evidence classification lifecycle operations through the signed private gateway", async () => {
   const calls = [];
   const gateway = createGateway({ verifyAccessToken: async token => ({
@@ -1148,6 +1171,7 @@ test("routes governed evidence classification lifecycle operations through the s
     const response = await gateway.fetch(new Request("https://gateway.test" + publicPath, {
       method: "POST", body, headers: {
         "content-type": "application/json", "Cf-Access-Jwt-Assertion": "classification-operator",
+        "Authorization": "Bearer signed-supabase-token",
         "Idempotency-Key": "classification-route-key", cookie: "session=secret",
       },
     }), {
@@ -1167,6 +1191,8 @@ test("routes governed evidence classification lifecycle operations through the s
     assert.equal(await forwarded.text(), body);
     assert.equal(forwarded.headers.get("x-nova-verified-subject"), "classification-operator");
     assert.equal(forwarded.headers.get("x-nova-idempotency-key"), "classification-route-key");
+    assert.equal(forwarded.headers.get("x-nova-supabase-access-token"), "signed-supabase-token");
+    assert.match(forwarded.headers.get("x-nova-supabase-token-sha256"), /^[a-f0-9]{64}$/);
     assert.equal(forwarded.headers.get("cookie"), null);
     assert.match(forwarded.headers.get("x-nova-internal-signature"), /^[a-f0-9]{64}$/);
   }
