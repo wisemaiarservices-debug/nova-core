@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { webcrypto } from "node:crypto";
+import { webcrypto, generateKeyPairSync, sign } from "node:crypto";
+import tenantApi from "../src/index.mjs";
+import gateway from "../../tenant-gateway/src/index.mjs";
+globalThis.crypto ??= webcrypto;
 import { resolveTrustedEvidence } from "../src/trusted-evidence-resolution.mjs";
 import { createGovernedEvidenceClassification, recordGovernedEvidenceClassificationEvent } from "../src/governed-evidence-classification-lifecycle.mjs";
 
@@ -30,7 +33,8 @@ const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
 sqlite.exec(`
   INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES
     ('membership-trusted-resolver-approver','tenant-http-a','ci-link-approver','tenant_owner','active'),
-    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active');
+    ('membership-trusted-resolver-reviewer','tenant-http-a','ci-trusted-resolver-reviewer','viewer','active'),
+    ('membership-classification-race-owner','tenant-http-a','ci-race-human','tenant_owner','active');
 
   INSERT INTO observation_reviewers
     (tenant_id,site_id,reviewer_subject,reviewer_role,status,assigned_by_subject,assignment_evidence_ref)
@@ -47,7 +51,7 @@ sqlite.exec(`
     (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
      challenge_sha256,status,created_at,expires_at,consumed_at,request_id)
   VALUES
-    ('challenge-trusted-resolver','https://supabase.example','supabase-subject-1',
+    ('challenge-trusted-resolver','https://supabase.example/auth/v1','supabase-subject-1',
      'https://nova-ci.cloudflareaccess.com','ci-human-subject',
      '${"c".repeat(64)}','consumed',${quote(nowIso)},${quote(iso(600000))},${quote(nowIso)},
      'request-trusted-challenge');
@@ -57,7 +61,7 @@ sqlite.exec(`
      status,tenant_id,request_id)
   VALUES
     ('identity-link-trusted-resolver','challenge-trusted-resolver',
-     'https://supabase.example','supabase-subject-1',
+     'https://supabase.example/auth/v1','supabase-subject-1',
      'https://nova-ci.cloudflareaccess.com','ci-human-subject',
      'pending',NULL,'request-trusted-link');
 
@@ -83,6 +87,88 @@ sqlite.exec(`
       decided_by_cloudflare_subject='ci-link-approver',
       reason='Independent CI owner approval',decided_at=${quote(nowIso)}
   WHERE id='identity-link-trusted-resolver';
+
+  INSERT INTO tenant_identity_link_challenges
+    (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     challenge_sha256,status,created_at,expires_at,consumed_at,request_id)
+  VALUES ('challenge-classification-reviewer','https://supabase.example/auth/v1/auth/v1',
+    'supabase-reviewer-subject','https://nova-ci.cloudflareaccess.com',
+    'ci-measurement-reviewer','${"d".repeat(64)}','consumed',${quote(nowIso)},
+    ${quote(iso(600000))},${quote(nowIso)},'request-classification-reviewer-challenge');
+
+  INSERT INTO tenant_identity_link_requests
+    (id,challenge_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     status,tenant_id,request_id)
+  VALUES ('identity-link-classification-reviewer','challenge-classification-reviewer',
+    'https://supabase.example/auth/v1/auth/v1','supabase-reviewer-subject',
+    'https://nova-ci.cloudflareaccess.com','ci-measurement-reviewer',
+    'pending',NULL,'request-classification-reviewer-link');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-reviewer-requested',
+    'identity-link-classification-reviewer','requested',NULL,'pending',NULL,
+    'https://nova-ci.cloudflareaccess.com','ci-measurement-reviewer',
+    'CI reviewer identity link','request-classification-reviewer-requested');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-reviewer-approved',
+    'identity-link-classification-reviewer','approved','pending','approved','tenant-http-a',
+    'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+    'Independent CI owner approval','request-classification-reviewer-approved');
+
+  UPDATE tenant_identity_link_requests
+  SET status='approved',tenant_id='tenant-http-a',
+      decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+      decided_by_cloudflare_subject='ci-link-approver',
+      reason='Independent CI owner approval',decided_at=${quote(nowIso)}
+  WHERE id='identity-link-classification-reviewer';
+
+  INSERT INTO tenant_identity_link_challenges
+    (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     challenge_sha256,status,created_at,expires_at,consumed_at,request_id)
+  VALUES ('challenge-classification-race-owner','https://supabase.example/auth/v1/auth/v1',
+    'supabase-race-subject','https://nova-ci.cloudflareaccess.com','ci-race-human',
+    '${"e".repeat(64)}','consumed',${quote(nowIso)},${quote(iso(600000))},
+    ${quote(nowIso)},'request-classification-race-challenge');
+
+  INSERT INTO tenant_identity_link_requests
+    (id,challenge_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,
+     status,tenant_id,request_id)
+  VALUES ('identity-link-classification-race-owner','challenge-classification-race-owner',
+    'https://supabase.example/auth/v1/auth/v1','supabase-race-subject',
+    'https://nova-ci.cloudflareaccess.com','ci-race-human','pending',NULL,
+    'request-classification-race-link');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-race-requested',
+    'identity-link-classification-race-owner','requested',NULL,'pending',NULL,
+    'https://nova-ci.cloudflareaccess.com','ci-race-human',
+    'CI race identity link','request-classification-race-requested');
+
+  INSERT INTO tenant_identity_link_events
+    (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+     actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-race-approved',
+    'identity-link-classification-race-owner','approved','pending','approved','tenant-http-a',
+    'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+    'Independent CI owner approval','request-classification-race-approved');
+
+  UPDATE tenant_identity_link_requests
+  SET status='approved',tenant_id='tenant-http-a',
+      decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+      decided_by_cloudflare_subject='ci-link-approver',
+      reason='Independent CI owner approval',decided_at=${quote(nowIso)}
+  WHERE id='identity-link-classification-race-owner';
+
+  INSERT INTO tenant_resource_grants
+    (id,tenant_id,subject,resource_type,resource_id,action)
+  VALUES ('grant-classification-race-site','tenant-http-a','ci-race-human','site','site-http-a','read');
 `);
 
 const classificationDigest = "c".repeat(64);
@@ -99,17 +185,17 @@ function createClassification(id, evidenceClass) {
     "source_capability_evidence_classification.created", id, createRequest);
   sqlite.prepare(`INSERT INTO source_capability_evidence_classifications
     (id,tenant_id,site_id,source_id,asset_id,capability_id,capability_version,
-     evidence_class,classification_sha256,created_by_subject,request_id)
+     evidence_class,classification_sha256,created_by_subject,request_id,created_by_identity_link_id)
     VALUES (?, 'tenant-http-a', 'site-http-a', 'source-http-a', NULL,
-      'capability-http-a', 1, ?, ?, 'ci-human-subject', ?)`)
+      'capability-http-a', 1, ?, ?, 'ci-human-subject', ?, 'identity-link-trusted-resolver')`)
     .run(id, evidenceClass, classificationDigest, createRequest);
   classificationAudit(id + "-submit-audit", "ci-human-subject",
     "source_capability_evidence_classification.submitted", id, submitRequest);
   sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
     (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
-     actor_subject,event_type,reviewed_classification_sha256,request_id)
+     actor_subject,event_type,reviewed_classification_sha256,request_id,actor_identity_link_id)
     VALUES (?, ?, 'tenant-http-a', 'site-http-a', 'source-http-a',
-      'capability-http-a', 1, 'ci-human-subject', 'submitted', ?, ?)`)
+      'capability-http-a', 1, 'ci-human-subject', 'submitted', ?, ?, 'identity-link-trusted-resolver')`)
     .run(id + "-submitted", id, classificationDigest, submitRequest);
 }
 function approveClassification(id) {
@@ -118,9 +204,9 @@ function approveClassification(id) {
     "source_capability_evidence_classification.approved", id, requestId);
   sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
     (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
-     actor_subject,event_type,reviewed_classification_sha256,request_id)
+     actor_subject,event_type,reviewed_classification_sha256,request_id,actor_identity_link_id)
     VALUES (?, ?, 'tenant-http-a', 'site-http-a', 'source-http-a',
-      'capability-http-a', 1, 'ci-measurement-reviewer', 'approved', ?, ?)`)
+      'capability-http-a', 1, 'ci-measurement-reviewer', 'approved', ?, ?, 'identity-link-classification-reviewer')`)
     .run(id + "-approved", id, classificationDigest, requestId);
 }
 createClassification("classification-ci-original", "field_observation");
@@ -134,10 +220,10 @@ classificationAudit("classification-ci-self-review-approve-audit", "ci-human-sub
   "classification-ci-self-review", selfReviewRequest);
 assert.throws(() => sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
   (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
-   actor_subject,event_type,reviewed_classification_sha256,request_id)
+   actor_subject,event_type,reviewed_classification_sha256,request_id,actor_identity_link_id)
   VALUES ('classification-ci-self-review-approved','classification-ci-self-review',
     'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
-    'ci-human-subject','approved',?,?)`).run(classificationDigest, selfReviewRequest),
+    'ci-human-subject','approved',?,?,'identity-link-trusted-resolver')`).run(classificationDigest, selfReviewRequest),
 /independent active reviewer/);
 
 // Revocation is terminal for one record; a replacement is a new record and fresh approval.
@@ -147,10 +233,10 @@ classificationAudit("classification-ci-original-revoke-audit", "ci-measurement-r
   "classification-ci-original", revokeRequest);
 sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
   (id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
-   actor_subject,event_type,reviewed_classification_sha256,reason,request_id)
+   actor_subject,event_type,reviewed_classification_sha256,reason,request_id,actor_identity_link_id)
   VALUES ('classification-ci-original-revoked','classification-ci-original',
     'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
-    'ci-measurement-reviewer','revoked',?,'CI lifecycle replacement test',?)`)
+    'ci-measurement-reviewer','revoked',?,'CI lifecycle replacement test',?,'identity-link-classification-reviewer')`)
   .run(classificationDigest, revokeRequest);
 createClassification("classification-ci-replacement", "provider_observation");
 approveClassification("classification-ci-replacement");
@@ -162,10 +248,10 @@ classificationAudit("classification-ci-rowid-injection-audit", "ci-measurement-r
   "classification-ci-replacement", injectedRequest);
 assert.throws(() => sqlite.prepare(`INSERT INTO source_capability_evidence_classification_events
   (rowid,id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,
-   actor_subject,event_type,reviewed_classification_sha256,reason,request_id)
+   actor_subject,event_type,reviewed_classification_sha256,reason,request_id,actor_identity_link_id)
   VALUES (999,'classification-ci-rowid-injected','classification-ci-replacement',
     'tenant-http-a','site-http-a','source-http-a','capability-http-a',1,
-    'ci-measurement-reviewer','revoked',?,'Injected rowid must fail',?)`)
+    'ci-measurement-reviewer','revoked',?,'Injected rowid must fail',?,'identity-link-classification-reviewer')`)
   .run(classificationDigest, injectedRequest),
 /classification event rowid must be monotonic/);
 
@@ -178,6 +264,10 @@ function d1(db) {
         bind(...args) { values = args; return this; },
         values() { return values; },
         async all() { return { results: db.prepare(sql).all(...values) }; },
+        async run() {
+          const result = db.prepare(sql).run(...values);
+          return { success: true, meta: { changes: Number(result.changes) } };
+        },
       };
     },
     async batch(statements) {
@@ -264,7 +354,7 @@ const base = {
   siteId: "site-http-a",
   principalSubject: "ci-human-subject",
   requestId: "trusted-resolver-ci-request",
-  supabaseIssuer: "https://supabase.example",
+  supabaseIssuer: "https://supabase.example/auth/v1",
   supabaseSubject: "supabase-subject-1",
   accessIssuer: "https://nova-ci.cloudflareaccess.com",
   accessSubject: "ci-human-subject",
@@ -279,7 +369,9 @@ const createdClassification = await createGovernedEvidenceClassification({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
-  requestId: "classification-api-create-request", cryptoProvider: webcrypto,
+  requestId: "classification-api-create-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  cryptoProvider: webcrypto,
 });
 assert.equal(createdClassification.replayed, false);
 assert.equal(createdClassification.status, "submitted");
@@ -292,7 +384,9 @@ const replayedClassification = await createGovernedEvidenceClassification({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "scenario_simulation", idempotencyKey: "classification-api-create-key",
-  requestId: "classification-api-create-retry", cryptoProvider: webcrypto,
+  requestId: "classification-api-create-retry", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  cryptoProvider: webcrypto,
 });
 assert.equal(replayedClassification.replayed, true);
 assert.equal(replayedClassification.classification_id, createdClassification.classification_id);
@@ -300,7 +394,9 @@ await assert.rejects(() => createGovernedEvidenceClassification({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   capabilityId: "capability-http-a", principalSubject: "ci-human-subject",
   evidenceClass: "model_estimate", idempotencyKey: "classification-api-create-key",
-  requestId: "classification-api-create-conflict", cryptoProvider: webcrypto,
+  requestId: "classification-api-create-conflict", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1", subject: "supabase-subject-1" },
+  cryptoProvider: webcrypto,
 }), /classification_idempotency_conflict/);
 assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE capability_id='capability-http-a' AND evidence_class='scenario_simulation'").get().n, 1);
 
@@ -308,7 +404,9 @@ const approvedClassification = await recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
   eventType: "approved", idempotencyKey: "classification-api-approve-key",
-  requestId: "classification-api-approve-request", cryptoProvider: webcrypto,
+  requestId: "classification-api-approve-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
 });
 assert.equal(approvedClassification.replayed, false);
 assert.equal(approvedClassification.status, "approved");
@@ -316,15 +414,40 @@ const replayedApproval = await recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
   eventType: "approved", idempotencyKey: "classification-api-approve-key",
-  requestId: "classification-api-approve-retry", cryptoProvider: webcrypto,
+  requestId: "classification-api-approve-retry", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
 });
 assert.equal(replayedApproval.replayed, true);
+
+// A stored idempotency response must not bypass current reviewer authority.
+const reviewerSiteGrant = sqlite.prepare(
+  "SELECT id,tenant_id,subject,resource_type,resource_id,action FROM tenant_resource_grants " +
+  "WHERE tenant_id=? AND subject=? AND resource_type='site' AND resource_id=? AND action='read'"
+).get("tenant-http-a", "ci-measurement-reviewer", "site-http-a");
+assert.ok(reviewerSiteGrant, "reviewer fixture must have an exact site-read grant");
+sqlite.prepare("DELETE FROM tenant_resource_grants WHERE id=?").run(reviewerSiteGrant.id);
+await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-approve-key",
+  requestId: "classification-api-approve-after-revocation", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
+}), /classification_review_denied/);
+sqlite.prepare(
+  "INSERT INTO tenant_resource_grants (id,tenant_id,subject,resource_type,resource_id,action) VALUES (?,?,?,?,?,?)"
+).run(reviewerSiteGrant.id, reviewerSiteGrant.tenant_id, reviewerSiteGrant.subject,
+  reviewerSiteGrant.resource_type, reviewerSiteGrant.resource_id, reviewerSiteGrant.action);
+
 const revokedClassification = await recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
   eventType: "revoked", reason: "CI lifecycle terminal revocation",
   idempotencyKey: "classification-api-revoke-key",
-  requestId: "classification-api-revoke-request", cryptoProvider: webcrypto,
+  requestId: "classification-api-revoke-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
 });
 assert.equal(revokedClassification.status, "revoked");
 assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_events WHERE classification_id=?").get(createdClassification.classification_id).n, 3);
@@ -333,8 +456,93 @@ await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
   db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
   classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
   eventType: "approved", idempotencyKey: "classification-api-reapprove-key",
-  requestId: "classification-api-reapprove-request", cryptoProvider: webcrypto,
+  requestId: "classification-api-reapprove-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
 }), /classification_lifecycle_conflict/);
+
+// Revoking the actor's dual-identity link also blocks replay of a previously
+// successful idempotent response, even when membership and site grant remain active.
+const linkRevokeAt = new Date().toISOString();
+sqlite.prepare(`INSERT INTO tenant_identity_link_events
+  (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+   actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+  VALUES ('identity-link-classification-reviewer-revoked',
+    'identity-link-classification-reviewer','revoked','approved','revoked','tenant-http-a',
+    'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+    'CI identity-link revocation test','request-classification-reviewer-revoked')`).run();
+sqlite.prepare(`UPDATE tenant_identity_link_requests
+  SET status='revoked',decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+      decided_by_cloudflare_subject='ci-link-approver',reason='CI identity-link revocation test',
+      decided_at=? WHERE id='identity-link-classification-reviewer'`).run(linkRevokeAt);
+await assert.rejects(() => recordGovernedEvidenceClassificationEvent({
+  db: classificationApiDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  classificationId: createdClassification.classification_id, principalSubject: "ci-measurement-reviewer",
+  eventType: "approved", idempotencyKey: "classification-api-approve-key",
+  requestId: "classification-api-approve-after-link-revocation", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-reviewer-subject" },
+  cryptoProvider: webcrypto,
+}), /classification_identity_link_required/);
+
+// Simulate the identity link being revoked after the helper's authorization
+// lookup but immediately before the atomic D1 batch. The insert trigger must
+// abort the entire batch and leave neither classification nor audit residue.
+const raceLinkRevokeAt = new Date().toISOString();
+let raceBatchStatements = null;
+let raceBatchAttempted = false;
+const raceDb = {
+  prepare(...args) {
+    if (raceBatchAttempted && String(args[0]).includes(
+      "FROM source_capability_evidence_classification_create_requests")) {
+      return {
+        bind() {
+          return { async all() {
+            // Simulate another in-flight request having committed the same
+            // idempotency response before the identity link was revoked.
+            return { results: [{
+              request_sha256: raceBatchStatements[4].values()[6],
+              response_json: raceBatchStatements[4].values()[11],
+            }] };
+          } };
+        },
+      };
+    }
+    return classificationApiDb.prepare(...args);
+  },
+  async batch(statements) {
+    raceBatchStatements = statements;
+    raceBatchAttempted = true;
+    sqlite.prepare(`INSERT INTO tenant_identity_link_events
+      (id,link_request_id,event_type,previous_status,new_status,tenant_id,
+       actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id)
+      VALUES ('identity-link-classification-race-revoked',
+        'identity-link-classification-race-owner','revoked','approved','revoked','tenant-http-a',
+        'https://nova-ci.cloudflareaccess.com','ci-link-approver',
+        'CI atomic race test','request-identity-link-race-revoked')`).run();
+    sqlite.prepare(`UPDATE tenant_identity_link_requests
+      SET status='revoked',decided_by_cloudflare_issuer='https://nova-ci.cloudflareaccess.com',
+          decided_by_cloudflare_subject='ci-link-approver',reason='CI atomic race test',
+          decided_at=? WHERE id='identity-link-classification-race-owner'`).run(raceLinkRevokeAt);
+    return classificationApiDb.batch(statements);
+  },
+};
+const beforeRaceAudit = sqlite.prepare(
+  "SELECT COUNT(*) AS n FROM audit_events WHERE action='source_capability_evidence_classification.created'"
+).get().n;
+await assert.rejects(() => createGovernedEvidenceClassification({
+  db: raceDb, tenantId: "tenant-http-a", siteId: "site-http-a",
+  capabilityId: "capability-http-a", principalSubject: "ci-race-human",
+  evidenceClass: "model_estimate", idempotencyKey: "classification-api-race-key",
+  requestId: "classification-api-race-request", cloudflareIssuer: "https://nova-ci.cloudflareaccess.com",
+  supabaseIdentity: { issuer: "https://supabase.example/auth/v1/auth/v1", subject: "supabase-race-subject" },
+  cryptoProvider: webcrypto,
+}), /classification_identity_link_required/);
+assert.equal(sqlite.prepare(
+  "SELECT COUNT(*) AS n FROM source_capability_evidence_classifications WHERE capability_id='capability-http-a' AND evidence_class='model_estimate'"
+).get().n, 0);
+assert.equal(sqlite.prepare(
+  "SELECT COUNT(*) AS n FROM audit_events WHERE action='source_capability_evidence_classification.created'"
+).get().n, beforeRaceAudit);
 
 const valid = await resolveTrustedEvidence({ ...base, observationId: "obs-trusted-resolver-valid" });
 assert.equal(valid.ok, true, JSON.stringify(valid));
@@ -354,6 +562,115 @@ assert.deepEqual(stale, { ok: false, reason: "evidence_not_current" });
 
 const future = await resolveTrustedEvidence({ ...base, now: iso(-120000), requestId: "trusted-resolver-future", observationId: "obs-trusted-resolver-future" });
 assert.deepEqual(future, { ok: false, reason: "evidence_not_current" });
+
+// Full authenticated path: public gateway -> signed private Service Binding ->
+// tenant Worker -> the same ordered disposable D1 SQLite database.
+const httpReviewer = "ci-http-reviewer";
+const httpSupabaseReviewer = "supabase-http-reviewer";
+sqlite.prepare("INSERT INTO tenant_memberships (id,tenant_id,subject,role,status) VALUES (?,?,?,?,?)")
+  .run("membership-classification-http-reviewer","tenant-http-a",httpReviewer,"viewer","active");
+sqlite.prepare("INSERT INTO tenant_resource_grants (id,tenant_id,subject,resource_type,resource_id,action) VALUES (?,?,?,?,?,?)")
+  .run("grant-classification-http-reviewer-site","tenant-http-a",httpReviewer,"site","site-http-a","read");
+sqlite.prepare("INSERT INTO tenant_source_reviewers (tenant_id,site_id,reviewer_subject,status,assigned_by_subject,evidence_ref) VALUES (?,?,?,'active',?,?)")
+  .run("tenant-http-a","site-http-a",httpReviewer,"ci-human-subject","fixture:http-reviewer-assignment");
+
+const reviewerChallenge = "challenge-classification-http-reviewer";
+const reviewerLink = "identity-link-classification-http-reviewer";
+sqlite.prepare("INSERT INTO tenant_identity_link_challenges (id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,challenge_sha256,status,created_at,expires_at,consumed_at,request_id) VALUES (?,?,?,?,?,?,'consumed',?,?,?,?)")
+  .run(reviewerChallenge,"https://supabase.example/auth/v1/auth/v1",httpSupabaseReviewer,"https://nova-ci.cloudflareaccess.com",httpReviewer,"b".repeat(64),nowIso,iso(600000),nowIso,"request-http-reviewer-challenge");
+sqlite.prepare("INSERT INTO tenant_identity_link_requests (id,challenge_id,supabase_issuer,supabase_subject,cloudflare_issuer,cloudflare_subject,status,tenant_id,request_id) VALUES (?,?,?,?,?,?,'pending',NULL,?)")
+  .run(reviewerLink,reviewerChallenge,"https://supabase.example/auth/v1/auth/v1",httpSupabaseReviewer,"https://nova-ci.cloudflareaccess.com",httpReviewer,"request-http-reviewer-link");
+sqlite.prepare("INSERT INTO tenant_identity_link_events (id,link_request_id,event_type,previous_status,new_status,tenant_id,actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id) VALUES (?,?, 'requested',NULL,'pending',NULL,?,?,?,?)")
+  .run("http-reviewer-link-requested",reviewerLink,"https://nova-ci.cloudflareaccess.com",httpReviewer,"HTTP integration reviewer fixture","request-http-reviewer-requested");
+sqlite.prepare("INSERT INTO tenant_identity_link_events (id,link_request_id,event_type,previous_status,new_status,tenant_id,actor_cloudflare_issuer,actor_cloudflare_subject,reason,request_id) VALUES (?,?, 'approved','pending','approved',?,?,?, ?,?)")
+  .run("http-reviewer-link-approved",reviewerLink,"tenant-http-a","https://nova-ci.cloudflareaccess.com","ci-link-approver","HTTP integration reviewer fixture","request-http-reviewer-approved");
+sqlite.prepare("UPDATE tenant_identity_link_requests SET status='approved',tenant_id=?,decided_by_cloudflare_issuer=?,decided_by_cloudflare_subject=?,reason=?,decided_at=? WHERE id=?")
+  .run("tenant-http-a","https://nova-ci.cloudflareaccess.com","ci-link-approver","HTTP integration reviewer fixture",nowIso,reviewerLink);
+
+const accessKeys = generateKeyPairSync("rsa",{modulusLength:2048});
+const supabaseKeys = generateKeyPairSync("rsa",{modulusLength:2048});
+const accessKid = "nova-ci-http-access";
+const supabaseKid = "nova-ci-http-supabase";
+const accessJwk = {...accessKeys.publicKey.export({format:"jwk"}),kid:accessKid,use:"sig",alg:"RS256",key_ops:["verify"]};
+const supabaseJwk = {...supabaseKeys.publicKey.export({format:"jwk"}),kid:supabaseKid,use:"sig",alg:"RS256",key_ops:["verify"]};
+const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+const issueJwt = (privateKey,kid,claims) => {
+  const input=encode({alg:"RS256",typ:"JWT",kid})+"."+encode(claims);
+  return input+"."+sign("RSA-SHA256",Buffer.from(input),privateKey).toString("base64url");
+};
+const httpNow = Math.floor(Date.now()/1000);
+const accessIssuer = "https://nova-ci.cloudflareaccess.com";
+const accessAudience = "nova-ci-tenant-api";
+const supabaseIssuer = "https://supabase.example/auth/v1";
+const accessToken = subject => issueJwt(accessKeys.privateKey,accessKid,{iss:accessIssuer,aud:[accessAudience],sub:subject,iat:httpNow-5,exp:httpNow+300});
+const supabaseToken = subject => issueJwt(supabaseKeys.privateKey,supabaseKid,{iss:supabaseIssuer,aud:"authenticated",sub:subject,role:"authenticated",iat:httpNow-5,exp:httpNow+300});
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async input => {
+  const url=String(input);
+  if(url===accessIssuer+"/cdn-cgi/access/certs") return new Response(JSON.stringify({keys:[accessJwk]}),{status:200});
+  if(url===supabaseIssuer+"/.well-known/jwks.json") return new Response(JSON.stringify({keys:[supabaseJwk]}),{status:200});
+  throw new Error("unexpected network request in local authenticated integration: "+url);
+};
+try {
+  const apiEnv={ACCESS_ISSUER:accessIssuer,ACCESS_AUDIENCE:accessAudience,
+    INTERNAL_AUTH_SECRET:"test-only-internal-secret-with-32-bytes-minimum",
+    SUPABASE_AUTH_ISSUER:supabaseIssuer,SUPABASE_AUTH_AUDIENCE:"authenticated",DB:d1(sqlite)};
+  const gatewayEnv={ACCESS_ISSUER:accessIssuer,ACCESS_AUDIENCE:accessAudience,
+    INTERNAL_AUTH_SECRET:apiEnv.INTERNAL_AUTH_SECRET,
+    TENANT_API:{fetch:request=>tenantApi.fetch(request,apiEnv)}};
+  const send=async(subject,supabaseSubject,path,body,key)=>{
+    const response=await gateway.fetch(new Request("https://nova-ci-gateway.example"+path,{
+      method:"POST",headers:{"Cf-Access-Jwt-Assertion":accessToken(subject),
+        Authorization:"Bearer "+supabaseToken(supabaseSubject),"Idempotency-Key":key,
+        "Content-Type":"application/json",Cookie:"must-not-cross-private-service-binding=session"},
+      body:JSON.stringify(body)}),gatewayEnv);
+    return {response,body:await response.json()};
+  };
+  const createPath="/api/v1/tenants/tenant-http-a/sites/site-http-a/source-capabilities/capability-http-a/evidence-classification";
+  const ownerSubject="ci-human-subject", ownerSupabase="supabase-subject-1";
+  const createOne=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"field_observation"},"http-classification-create-one");
+  assert.equal(createOne.response.status,201,JSON.stringify(createOne.body));
+  assert.equal(createOne.body.data.status,"submitted");
+  assert.equal(createOne.body.replayed,false);
+  const classificationOne=createOne.body.data.classification_id;
+  const createReplay=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"field_observation"},"http-classification-create-one");
+  assert.equal(createReplay.response.status,200,JSON.stringify(createReplay.body));
+  assert.equal(createReplay.body.replayed,true);
+  assert.equal(createReplay.body.data.classification_id,classificationOne);
+  const createConflict=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"model_estimate"},"http-classification-create-one");
+  assert.equal(createConflict.response.status,409,JSON.stringify(createConflict.body));
+  const actionPath=(id,action)=>"/api/v1/tenants/tenant-http-a/sites/site-http-a/source-evidence-classifications/"+id+"/"+action;
+  const approveOne=await send(httpReviewer,httpSupabaseReviewer,actionPath(classificationOne,"approve"),{},"http-classification-approve-one");
+  assert.equal(approveOne.response.status,201,JSON.stringify(approveOne.body));
+  assert.equal(approveOne.body.data.event_type,"approved");
+  const approveReplay=await send(httpReviewer,httpSupabaseReviewer,actionPath(classificationOne,"approve"),{},"http-classification-approve-one");
+  assert.equal(approveReplay.response.status,200,JSON.stringify(approveReplay.body));
+  assert.equal(approveReplay.body.replayed,true);
+  const createTwo=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"provider_observation"},"http-classification-create-two");
+  assert.equal(createTwo.response.status,201,JSON.stringify(createTwo.body));
+  const reject=await send(httpReviewer,httpSupabaseReviewer,actionPath(createTwo.body.data.classification_id,"reject"),{reason:"HTTP integration rejection"},"http-classification-reject-two");
+  assert.equal(reject.response.status,201,JSON.stringify(reject.body));
+  assert.equal(reject.body.data.event_type,"rejected");
+  const createThree=await send(ownerSubject,ownerSupabase,createPath,{evidence_class:"satellite_derived"},"http-classification-create-three");
+  assert.equal(createThree.response.status,201,JSON.stringify(createThree.body));
+  const approveThree=await send(httpReviewer,httpSupabaseReviewer,actionPath(createThree.body.data.classification_id,"approve"),{},"http-classification-approve-three");
+  assert.equal(approveThree.response.status,201,JSON.stringify(approveThree.body));
+  const revoke=await send(httpReviewer,httpSupabaseReviewer,actionPath(createThree.body.data.classification_id,"revoke"),{reason:"HTTP integration terminal revocation"},"http-classification-revoke-three");
+  assert.equal(revoke.response.status,201,JSON.stringify(revoke.body));
+  assert.equal(revoke.body.data.event_type,"revoked");
+  const revokeReplay=await send(httpReviewer,httpSupabaseReviewer,actionPath(createThree.body.data.classification_id,"revoke"),{reason:"HTTP integration terminal revocation"},"http-classification-revoke-three");
+  assert.equal(revokeReplay.response.status,200,JSON.stringify(revokeReplay.body));
+  assert.equal(revokeReplay.body.replayed,true);
+  const auditCount=sqlite.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE entity_type='source_capability_evidence_classification' AND entity_id IN (?,?,?)")
+    .get(classificationOne,createTwo.body.data.classification_id,createThree.body.data.classification_id).n;
+  assert.equal(auditCount,8);
+  const eventCount=sqlite.prepare("SELECT COUNT(*) AS n FROM source_capability_evidence_classification_events WHERE classification_id IN (?,?,?)")
+    .get(classificationOne,createTwo.body.data.classification_id,createThree.body.data.classification_id).n;
+  assert.equal(eventCount,7);
+  console.log("Authenticated gateway -> private tenant Worker -> disposable D1 lifecycle passed: create, exact replay, changed-payload conflict, approve/replay, reject, approve/revoke/replay, with persisted audit and event counts.");
+} finally {
+  globalThis.fetch=originalFetch;
+}
 
 console.log("Trusted evidence resolver executed against the ordered disposable local-D1 SQLite database: exact identity link, membership, site/observation grants, latest verification, approved capability, verified evidence digest, analytics rights, retention and freshness checks passed.");
 sqlite.close();

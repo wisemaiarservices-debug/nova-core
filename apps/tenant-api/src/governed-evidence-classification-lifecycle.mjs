@@ -42,6 +42,22 @@ function assertBatch(result, expected, code) {
 async function digestFor(value, cryptoProvider) {
   return sha256Hex(canonicalizeConfiguration(value).canonicalJson, cryptoProvider);
 }
+async function requireApprovedIdentityLink(db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity) {
+  if (!validSubject(principalSubject) || typeof cloudflareIssuer !== "string" ||
+      !cloudflareIssuer || !supabaseIdentity || typeof supabaseIdentity.issuer !== "string" ||
+      typeof supabaseIdentity.subject !== "string" || !supabaseIdentity.issuer ||
+      !validSubject(supabaseIdentity.subject)) {
+    throw new Error("classification_identity_link_required");
+  }
+  const link = await one(db.prepare(
+    "SELECT id FROM tenant_identity_link_requests WHERE tenant_id=? AND status='approved' " +
+    "AND supabase_issuer=? AND supabase_subject=? AND cloudflare_issuer=? AND cloudflare_subject=? LIMIT 2"
+  ).bind(tenantId, supabaseIdentity.issuer, supabaseIdentity.subject, cloudflareIssuer, principalSubject),
+  "classification_storage_unavailable");
+  if (!link || !validId(link.id)) throw new Error("classification_identity_link_required");
+  return link.id;
+}
+
 async function requireCreator(db, tenantId, siteId, actor) {
   const membership = await one(db.prepare(
     "SELECT m.role FROM tenant_memberships m JOIN tenants t ON t.id=m.tenant_id " +
@@ -74,28 +90,31 @@ async function requireReviewer(db, tenantId, siteId, actor) {
 
 export async function createGovernedEvidenceClassification({
   db, tenantId, siteId, capabilityId, principalSubject, evidenceClass,
-  idempotencyKey, requestId, cryptoProvider = globalThis.crypto,
+  idempotencyKey, requestId, cloudflareIssuer, supabaseIdentity, cryptoProvider = globalThis.crypto,
 }) {
   requireDb(db);
   if (![tenantId, siteId, capabilityId, idempotencyKey, requestId].every(value => validId(value)) ||
       !validSubject(principalSubject) || !EVIDENCE_CLASSES.has(evidenceClass)) {
     throw new Error("classification_request_invalid");
   }
+  await requireCreator(db, tenantId, siteId, principalSubject);
+  const identityLinkId = await requireApprovedIdentityLink(
+    db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity);
   const request = {
     operation: "create", tenant_id: tenantId, site_id: siteId, capability_id: capabilityId,
-    actor_subject: principalSubject, evidence_class: evidenceClass,
+    actor_subject: principalSubject, identity_link_id: identityLinkId, evidence_class: evidenceClass,
   };
   const requestDigest = await digestFor(request, cryptoProvider);
   const ledgerScope = "tenant_id=? AND site_id=? AND capability_id=? AND actor_subject=? AND idempotency_key=?";
   const ledgerValues = [tenantId, siteId, capabilityId, principalSubject, idempotencyKey];
+  // Re-authorize every retry before returning a stored response. The approved
+  // dual-identity link is resolved above on every attempt, including retries.
   const prior = await one(db.prepare(
     "SELECT request_sha256,response_json FROM source_capability_evidence_classification_create_requests WHERE " +
     ledgerScope + " LIMIT 2"
   ).bind(...ledgerValues), "classification_storage_unavailable");
   const recovered = replay(prior, requestDigest);
   if (recovered) return recovered;
-
-  await requireCreator(db, tenantId, siteId, principalSubject);
   const capability = await one(db.prepare(
     "SELECT c.id,c.tenant_id,c.site_id,c.source_id,c.asset_id,c.version,c.status,src.verification_status " +
     "FROM source_capabilities c JOIN sources src ON src.id=c.source_id AND src.tenant_id=c.tenant_id " +
@@ -139,10 +158,10 @@ export async function createGovernedEvidenceClassification({
       JSON.stringify({ capability_id: capabilityId, request_sha256: requestDigest })),
     db.prepare(
       "INSERT INTO source_capability_evidence_classifications " +
-      "(id,tenant_id,site_id,source_id,asset_id,capability_id,capability_version,evidence_class,classification_sha256,created_by_subject,request_id) " +
-      "VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+      "(id,tenant_id,site_id,source_id,asset_id,capability_id,capability_version,evidence_class,classification_sha256,created_by_subject,request_id,created_by_identity_link_id) " +
+      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
     ).bind(classificationId, tenantId, siteId, capability.source_id, capability.asset_id ?? null,
-      capabilityId, capability.version, evidenceClass, classificationDigest, principalSubject, classificationRequestId),
+      capabilityId, capability.version, evidenceClass, classificationDigest, principalSubject, classificationRequestId, identityLinkId),
     db.prepare(
       "INSERT INTO audit_events (id,tenant_id,actor_type,actor_id,action,entity_type,entity_id,occurred_at,request_id,details_json) " +
       "VALUES (?,?,'operator',?,'source_capability_evidence_classification.submitted','source_capability_evidence_classification',?,?,?,?)"
@@ -150,10 +169,10 @@ export async function createGovernedEvidenceClassification({
       JSON.stringify({ classification_sha256: classificationDigest, request_sha256: requestDigest })),
     db.prepare(
       "INSERT INTO source_capability_evidence_classification_events " +
-      "(id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,actor_subject,event_type,reviewed_classification_sha256,reason,request_id) " +
-      "VALUES (?,?,?,?,?,?,?,?,'submitted',?,NULL,?)"
+      "(id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,actor_subject,event_type,reviewed_classification_sha256,reason,request_id,actor_identity_link_id) " +
+      "VALUES (?,?,?,?,?,?,?,?,'submitted',?,NULL,?,?)"
     ).bind(eventId, classificationId, tenantId, siteId, capability.source_id, capabilityId,
-      capability.version, principalSubject, classificationDigest, requestId),
+      capability.version, principalSubject, classificationDigest, requestId, identityLinkId),
     db.prepare(
       "INSERT INTO source_capability_evidence_classification_create_requests " +
       "(id,tenant_id,site_id,capability_id,actor_subject,idempotency_key,request_sha256,classification_id,event_id,classification_request_id,event_request_id,response_json) " +
@@ -164,6 +183,13 @@ export async function createGovernedEvidenceClassification({
   try {
     assertBatch(await db.batch(statements), 5, "classification_atomic_write_failed");
   } catch (cause) {
+    // A concurrent idempotent success must not be replayed if authority was
+    // revoked after this attempt's preflight but before its failed batch.
+    await requireCreator(db, tenantId, siteId, principalSubject);
+    const currentIdentityLinkId = await requireApprovedIdentityLink(
+      db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity);
+    if (currentIdentityLinkId !== identityLinkId)
+      throw new Error("classification_identity_link_changed");
     const raced = await one(db.prepare(
       "SELECT request_sha256,response_json FROM source_capability_evidence_classification_create_requests WHERE " +
       ledgerScope + " LIMIT 2"
@@ -183,7 +209,7 @@ export async function createGovernedEvidenceClassification({
 
 export async function recordGovernedEvidenceClassificationEvent({
   db, tenantId, siteId, classificationId, principalSubject, eventType, reason = null,
-  idempotencyKey, requestId, cryptoProvider = globalThis.crypto,
+  idempotencyKey, requestId, cloudflareIssuer, supabaseIdentity, cryptoProvider = globalThis.crypto,
 }) {
   requireDb(db);
   if (![tenantId, siteId, classificationId, idempotencyKey, requestId].every(value => validId(value)) ||
@@ -193,27 +219,31 @@ export async function recordGovernedEvidenceClassificationEvent({
         reason.trim() !== reason || /[\u0000-\u001f\u007f]/.test(reason))) {
     throw new Error("classification_event_request_invalid");
   }
+  await requireReviewer(db, tenantId, siteId, principalSubject);
+  const identityLinkId = await requireApprovedIdentityLink(
+    db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity);
   const request = {
     operation: eventType, tenant_id: tenantId, site_id: siteId,
-    classification_id: classificationId, actor_subject: principalSubject, reason,
+    classification_id: classificationId, actor_subject: principalSubject,
+    identity_link_id: identityLinkId, reason,
   };
   const requestDigest = await digestFor(request, cryptoProvider);
   const scope = "tenant_id=? AND site_id=? AND classification_id=? AND actor_subject=? AND idempotency_key=?";
   const values = [tenantId, siteId, classificationId, principalSubject, idempotencyKey];
-  const prior = await one(db.prepare(
-    "SELECT request_sha256,response_json FROM source_capability_evidence_classification_event_requests WHERE " +
-    scope + " LIMIT 2"
-  ).bind(...values), "classification_storage_unavailable");
-  const recovered = replay(prior, requestDigest);
-  if (recovered) return recovered;
-
   const classification = await one(db.prepare(
     "SELECT id,tenant_id,site_id,source_id,capability_id,capability_version,classification_sha256,created_by_subject " +
     "FROM source_capability_evidence_classifications WHERE id=? AND tenant_id=? AND site_id=? LIMIT 2"
   ).bind(classificationId, tenantId, siteId), "classification_storage_unavailable");
   if (!classification) throw new Error("classification_not_found");
   if (classification.created_by_subject === principalSubject) throw new Error("classification_independent_review_required");
+  // A replay must still satisfy current reviewer authority and independence.
   await requireReviewer(db, tenantId, siteId, principalSubject);
+  const prior = await one(db.prepare(
+    "SELECT request_sha256,response_json FROM source_capability_evidence_classification_event_requests WHERE " +
+    scope + " LIMIT 2"
+  ).bind(...values), "classification_storage_unavailable");
+  const recovered = replay(prior, requestDigest);
+  if (recovered) return recovered;
   const latest = await one(db.prepare(
     "SELECT event_type FROM source_capability_evidence_classification_events WHERE classification_id=? ORDER BY rowid DESC LIMIT 1"
   ).bind(classificationId), "classification_storage_unavailable");
@@ -238,11 +268,11 @@ export async function recordGovernedEvidenceClassificationEvent({
       JSON.stringify({ classification_sha256: classification.classification_sha256, request_sha256: requestDigest })),
     db.prepare(
       "INSERT INTO source_capability_evidence_classification_events " +
-      "(id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,actor_subject,event_type,reviewed_classification_sha256,reason,request_id) " +
-      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+      "(id,classification_id,tenant_id,site_id,source_id,capability_id,capability_version,actor_subject,event_type,reviewed_classification_sha256,reason,request_id,actor_identity_link_id) " +
+      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
     ).bind(eventId, classificationId, tenantId, siteId, classification.source_id,
       classification.capability_id, classification.capability_version, principalSubject,
-      eventType, classification.classification_sha256, reason, requestId),
+      eventType, classification.classification_sha256, reason, requestId, identityLinkId),
     db.prepare(
       "INSERT INTO source_capability_evidence_classification_event_requests " +
       "(id,tenant_id,site_id,classification_id,actor_subject,event_type,idempotency_key,request_sha256,event_id,request_id,response_json) " +
@@ -253,6 +283,18 @@ export async function recordGovernedEvidenceClassificationEvent({
   try {
     assertBatch(await db.batch(statements), 3, "classification_atomic_write_failed");
   } catch (cause) {
+    // Recheck reviewer authority and the exact dual-identity mapping before
+    // recovering a concurrent idempotent response after a failed batch.
+    const currentClassification = await one(db.prepare(
+      "SELECT created_by_subject FROM source_capability_evidence_classifications WHERE id=? AND tenant_id=? AND site_id=? LIMIT 2"
+    ).bind(classificationId, tenantId, siteId), "classification_storage_unavailable");
+    if (!currentClassification || currentClassification.created_by_subject === principalSubject)
+      throw new Error("classification_review_denied");
+    await requireReviewer(db, tenantId, siteId, principalSubject);
+    const currentIdentityLinkId = await requireApprovedIdentityLink(
+      db, tenantId, principalSubject, cloudflareIssuer, supabaseIdentity);
+    if (currentIdentityLinkId !== identityLinkId)
+      throw new Error("classification_identity_link_changed");
     const raced = await one(db.prepare(
       "SELECT request_sha256,response_json FROM source_capability_evidence_classification_event_requests WHERE " +
       scope + " LIMIT 2"
