@@ -601,7 +601,7 @@ const issueJwt = (privateKey,kid,claims) => {
 const httpNow = Math.floor(Date.now()/1000);
 const accessIssuer = "https://nova-ci.cloudflareaccess.com";
 const accessAudience = "nova-ci-tenant-api";
-const supabaseIssuer = "https://supabase.example/auth/v1";
+const supabaseIssuer = "https://supabase.example";
 const accessToken = subject => issueJwt(accessKeys.privateKey,accessKid,{iss:accessIssuer,aud:[accessAudience],sub:subject,iat:httpNow-5,exp:httpNow+300});
 const supabaseToken = subject => issueJwt(supabaseKeys.privateKey,supabaseKid,{iss:supabaseIssuer,aud:"authenticated",sub:subject,role:"authenticated",iat:httpNow-5,exp:httpNow+300});
 const originalFetch = globalThis.fetch;
