@@ -31,7 +31,8 @@ export const SOURCE_RIGHTS_FIXTURES = Object.freeze({
 
 const q = value => "'" + String(value).replaceAll("'", "''") + "'";
 const effectiveFrom = "2026-01-01T00:00:00Z";
-const effectiveTo = "2027-01-01T00:00:00Z";
+// Only newly seeded CI fixtures receive a finite test window. Retain the fixed start for historical observations.
+const effectiveTo = new Date(Date.now() + 370 * 86400000).toISOString();
 
 /** Return deterministic, synthetic evidence + independently approved rights SQL for a CI source. */
 export function sourceRightsFixtureSql(fixtureKey) {
