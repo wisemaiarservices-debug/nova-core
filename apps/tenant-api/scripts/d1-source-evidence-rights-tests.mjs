@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
+// Keep this synthetic window finite and relative to the test run.
+const fixtureEpoch = Date.now();
+const fixtureDay = days => new Date(fixtureEpoch + days * 86400000).toISOString();
 const args = [
   "--yes", "wrangler@4.13.2", "d1", "execute", "DB", "--local",
   "--config", "wrangler.d1-test.toml", "--persist-to", "./.wrangler-d1-test",
@@ -57,7 +60,7 @@ execute("register immutable source evidence document with matching audit", [
     VALUES (${q(evidenceId)},'tenant-http-a','site-http-a','source-http-a','data_license',
       'license.pdf','application/pdf',5,${q(evidenceDigest)},X'255044462D','CI synthetic provider',
       'CI-LICENSE-001','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
-      '2027-01-01T00:00:00Z',${q(uploader)},'req-ci-evidence-create')`,
+      ${q(fixtureDay(180))},${q(uploader)},'req-ci-evidence-create')`,
   audit("audit-ci-evidence-registered", uploader, "source_evidence.registered",
     "source_evidence_document", evidenceId, "req-ci-evidence-registered"),
   evidenceEvent("event-ci-evidence-registered", evidenceId, uploader, "registered",
@@ -102,7 +105,7 @@ execute("create immutable rights declaration tied to verified evidence", [
     VALUES (${q(declarationId)},'tenant-http-a','site-http-a','source-http-a',NULL,
       ${q(evidenceId)},${q(evidenceDigest)},'CI synthetic provider','NeoHaven CI tenant controller',
       'license','CI-LICENSE-001','["measurement_ingestion","analytics"]','[]',
-      '2026-01-01T00:00:00Z','2027-01-01T00:00:00Z',${q(declarationDigest)},
+      '2026-01-01T00:00:00Z',${q(fixtureDay(180))},${q(declarationDigest)},
       ${q(uploader)},'req-ci-rights-create')`,
   audit("audit-ci-rights-declared", uploader, "source_data_rights.declared",
     "source_data_rights_declaration", declarationId, "req-ci-rights-declared"),
@@ -196,7 +199,7 @@ function createEvidenceAndPendingRights(label, evidenceFrom, evidenceTo, evidenc
       VALUES (${q(rightsId)},'tenant-http-a','site-http-a','source-http-a',${q(docId)},
         ${q(evidenceDigestValue)},'CI synthetic provider','CI tenant controller','license',
         ${q("CI-RIGHTS-" + label)},'["measurement_ingestion","storage"]','[]',
-        '2026-01-01T00:00:00Z','2027-01-01T00:00:00Z',${q(rightsDigest)},
+        '2026-01-01T00:00:00Z',${q(fixtureDay(180))},${q(rightsDigest)},
         ${q(uploader)},${q(rightsRequest)})`,
     audit("audit-ci-window-" + label + "-declared", uploader, "source_data_rights.declared",
       "source_data_rights_declaration", rightsId, rightsRequest + "-event"),
@@ -221,7 +224,7 @@ const expiredEvidence = createEvidenceAndPendingRights(
 );
 attemptRightsApproval(expiredEvidence, "expired supporting evidence cannot be approved");
 const futureEvidence = createEvidenceAndPendingRights(
-  "future-evidence", "2027-01-01T00:00:00Z", null,
+  "future-evidence", fixtureDay(7), null,
   "8".repeat(64), "source-rights:ci-future-evidence", "9".repeat(64)
 );
 attemptRightsApproval(futureEvidence, "future-dated supporting evidence cannot be approved");
@@ -345,7 +348,7 @@ execute("inspect canonical rights purpose scope", [
   "SELECT id,permitted_purposes_json FROM source_data_rights_declarations WHERE id=" + q(declarationId),
 ]);
 const revokedReviewer = createEvidenceAndPendingRights(
-  "revoked-reviewer", "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z",
+  "revoked-reviewer", "2026-01-01T00:00:00Z", fixtureDay(180),
   "f".repeat(64), "source-rights:ci-revoked-reviewer", "e".repeat(64),
   "ci-rights-revocation-reviewer"
 );
@@ -366,7 +369,7 @@ attemptRightsApproval(
 );
 
 const inactiveMembershipReviewer = createEvidenceAndPendingRights(
-  "inactive-membership-reviewer", "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z",
+  "inactive-membership-reviewer", "2026-01-01T00:00:00Z", fixtureDay(180),
   "3".repeat(64), "source-rights:ci-inactive-membership-reviewer", "2".repeat(64),
   "ci-rights-inactive-reviewer"
 );

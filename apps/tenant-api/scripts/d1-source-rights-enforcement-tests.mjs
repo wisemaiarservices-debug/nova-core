@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
+// Keep this synthetic window finite and relative to the test run.
+const fixtureEpoch = Date.now();
+const fixtureDay = days => new Date(fixtureEpoch + days * 86400000).toISOString();
 const args = [
   "--yes", "wrangler@4.13.2", "d1", "execute", "DB", "--local",
   "--config", "wrangler.d1-test.toml", "--persist-to", "./.wrangler-d1-test",
@@ -99,7 +102,7 @@ execute("create approved rights declaration without storage purpose", [
    VALUES (${q(noStorageId)},'tenant-http-a','site-http-a','source-http-grant',NULL,
     'source-evidence:ci-http-grant','4318c92710ae19a064071f683dd4dd1fabbb1c67be0cce234302fbf8690a63b5',
     'Synthetic CI provider','CI tenant controller','license','CI-NO-STORAGE',
-    '["measurement_ingestion","analytics"]','[]','2026-01-01T00:00:00Z','2027-01-01T00:00:00Z',
+    '["measurement_ingestion","analytics"]','[]','2026-01-01T00:00:00Z',${q(fixtureDay(180))},
     ${q(noStorageDigest)},'ci-human-subject','req-ci-no-storage-declared')`,
   `INSERT INTO source_data_rights_events
    (id,declaration_id,tenant_id,site_id,source_id,actor_subject,event_type,reviewed_declaration_sha256,
@@ -220,7 +223,7 @@ const secondsPrecisionId = "source-rights:ci-seconds-precision";
 const secondsPrecisionDigest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 execute("accept currently effective rights with whole-second effective_from", [
   ...rightsWindowSetup(secondsPrecisionId, secondsPrecisionDigest,
-    "strftime('%Y-%m-%dT%H:%M:%SZ','now')", "'2027-01-01T00:00:00Z'"),
+    "strftime('%Y-%m-%dT%H:%M:%SZ','now')", q(fixtureDay(180))),
   capability("capability-rights-seconds-precision","rights_guard_seconds_precision",
     secondsPrecisionId,"source-evidence:ci-http-grant"),
   submitted("capability-rights-seconds-precision","event-rights-seconds-precision-submitted","req-rights-seconds-precision-submit"),

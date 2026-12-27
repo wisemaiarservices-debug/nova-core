@@ -1197,7 +1197,7 @@ export default {
     const supabaseToken = request.headers.get("x-nova-supabase-access-token");
     const supabaseTokenDigest = request.headers.get("x-nova-supabase-token-sha256");
     if ((supabaseToken === null) !== (supabaseTokenDigest === null)) return error("request_not_authorized", 401);
-    if ((tenantProvision || identityLinkChallengeCreate || identityLinkChallengeConsume || siteList || assetCreate || siteObservationList) && supabaseToken === null)
+    if ((tenantProvision || identityLinkChallengeCreate || identityLinkChallengeConsume || siteList || assetCreate || siteObservationList || evidenceClassificationCreate || evidenceClassificationEvent) && supabaseToken === null)
       return error("supabase_identity_required", 401);
     let verifiedSupabaseIdentity = null;
     if (supabaseToken !== null) {
@@ -1686,9 +1686,14 @@ export default {
               recorded = await createGovernedEvidenceClassification({
                 db: env.DB, tenantId: tenant, siteId, capabilityId: evidenceClassificationCreate[3],
                 principalSubject: subject, evidenceClass: draftBody.evidence_class, idempotencyKey, requestId,
+                cloudflareIssuer: issuer, supabaseIdentity: verifiedSupabaseIdentity,
               });
             } else {
-              const eventType = evidenceClassificationEvent[4];
+              const eventType = ({
+                approve: "approved",
+                reject: "rejected",
+                revoke: "revoked",
+              })[evidenceClassificationEvent[4]];
               const requiresReason = eventType === "rejected" || eventType === "revoked";
               if (!onlyKeys(draftBody, requiresReason ? ["reason"] : []) ||
                   (requiresReason && (typeof draftBody.reason !== "string" || draftBody.reason.length < 1 ||
@@ -1699,7 +1704,7 @@ export default {
               recorded = await recordGovernedEvidenceClassificationEvent({
                 db: env.DB, tenantId: tenant, siteId, classificationId: evidenceClassificationEvent[3],
                 principalSubject: subject, eventType, reason: requiresReason ? draftBody.reason : null,
-                idempotencyKey, requestId,
+                idempotencyKey, requestId, cloudflareIssuer: issuer, supabaseIdentity: verifiedSupabaseIdentity,
               });
             }
             return json({ data: recorded, request_id: requestId, replayed: Boolean(recorded.replayed) },
@@ -1709,7 +1714,8 @@ export default {
             if (message === "classification_idempotency_conflict") return error(message, 409);
             if (message === "classification_request_invalid" || message === "classification_event_request_invalid") return error(message, 422);
             if (["classification_authorization_denied", "classification_review_denied", "classification_capability_not_eligible",
-              "classification_not_found", "classification_independent_review_required", "classification_lifecycle_conflict"].includes(message)) return error("not_found", 404);
+              "classification_not_found", "classification_independent_review_required", "classification_lifecycle_conflict",
+              "classification_identity_link_required", "classification_identity_link_changed"].includes(message)) return error("not_found", 404);
             console.error("governed evidence classification operation failed", { code: message.startsWith("classification_") ? message : "classification_storage_unavailable" });
             return error("storage_unavailable", 503);
           }

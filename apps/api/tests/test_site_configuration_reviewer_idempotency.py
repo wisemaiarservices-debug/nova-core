@@ -124,3 +124,43 @@ def test_idempotency_key_is_scoped_to_tenant_and_actor():
     assert db.execute(
         "SELECT COUNT(*) FROM tenant_site_configuration_reviewer_idempotency WHERE idempotency_key='key-a'"
     ).fetchone() == (2,)
+
+
+@pytest.mark.parametrize(
+    ("column", "replacement"),
+    [
+        ("tenant_id", "tenant-b"),
+        ("actor_subject", "owner-b"),
+        ("idempotency_key", "key-b"),
+        ("operation", "revoke_reviewer"),
+        ("request_sha256", "b" * 64),
+        ("resource_id", "assignment-b"),
+    ],
+)
+def test_completed_record_cannot_rebind_immutable_request_scope(column, replacement):
+    db = database()
+    insert_pending(db)
+    db.execute(
+        "INSERT INTO tenants (id, display_name, status) VALUES ('tenant-b', 'Tenant B', 'active')"
+    )
+    db.execute(
+        """UPDATE tenant_site_configuration_reviewer_idempotency
+           SET status='completed', response_json='{"status":"active"}'
+           WHERE tenant_id='tenant-a' AND actor_subject='owner-a' AND idempotency_key='key-a'"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="one pending-to-completed"):
+        db.execute(
+            f"UPDATE tenant_site_configuration_reviewer_idempotency SET {column}=? "
+            "WHERE tenant_id='tenant-a' AND actor_subject='owner-a' AND idempotency_key='key-a'",
+            (replacement,),
+        )
+
+    assert db.execute(
+        """SELECT tenant_id, actor_subject, idempotency_key, operation, request_sha256, resource_id,
+                  status, response_json
+           FROM tenant_site_configuration_reviewer_idempotency"""
+    ).fetchone() == (
+        "tenant-a", "owner-a", "key-a", "assign_reviewer", "a" * 64, "assignment-a",
+        "completed", '{"status":"active"}',
+    )

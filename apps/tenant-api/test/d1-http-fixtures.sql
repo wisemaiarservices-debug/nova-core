@@ -240,7 +240,7 @@ INSERT INTO sensor_calibrations
  notes,registered_by_subject)
 VALUES
 ('cal-http-revocation','tenant-http-a','site-http-a','asset-http-grant','sensor-http-revocation',
- 'ec','dS/m','CI reference method','2026-01-01T00:00:00Z','2027-01-01T00:00:00Z',
+ 'ec','dS/m','CI reference method','2026-01-01T00:00:00Z',strftime('%Y-%m-%dT%H:%M:%fZ','now','+180 days'),
  'CI fixture laboratory','lab-http-calibration',1.5,1.6,1.5,0.01,
  'Synthetic CI fixture only','ci-human-subject');
 INSERT INTO sensor_calibration_events
@@ -308,11 +308,11 @@ VALUES
 ('source-evidence:ci-route-evidence','tenant-http-a','site-http-a','source-http-a',
  'data_license','route-evidence.pdf','application/pdf',5,'2222222222222222222222222222222222222222222222222222222222222222',X'255044462D',
  'CI route provider','CI-ROUTE-EVIDENCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
- '2027-01-01T00:00:00Z','ci-human-subject','req-http-evidence-route-create'),
+ strftime('%Y-%m-%dT%H:%M:%fZ','now','+180 days'),'ci-human-subject','req-http-evidence-route-create'),
 ('source-evidence:ci-rights-evidence','tenant-http-a','site-http-a','source-http-a',
  'data_license','rights-evidence.pdf','application/pdf',5,'1111111111111111111111111111111111111111111111111111111111111111',X'255044462D',
  'CI rights provider','CI-RIGHTS-EVIDENCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',
- '2027-01-01T00:00:00Z','ci-human-subject','req-http-rights-evidence-create');
+ strftime('%Y-%m-%dT%H:%M:%fZ','now','+180 days'),'ci-human-subject','req-http-rights-evidence-create');
 
 INSERT INTO audit_events
 (id,tenant_id,actor_type,actor_id,action,entity_type,entity_id,request_id,details_json)
@@ -363,7 +363,7 @@ VALUES
 ('source-rights:ci-route-rights','tenant-http-a','site-http-a','source-http-a',
  'source-evidence:ci-rights-evidence','1111111111111111111111111111111111111111111111111111111111111111',
  'CI rights provider','CI tenant controller','license','CI-ROUTE-RIGHTS',
- '["measurement_ingestion","analytics"]','[]','2026-01-01T00:00:00Z','2027-01-01T00:00:00Z',
+ '["measurement_ingestion","analytics"]','[]','2026-01-01T00:00:00Z',strftime('%Y-%m-%dT%H:%M:%fZ','now','+180 days'),
  lower(hex(zeroblob(32))),'ci-human-subject','req-http-rights-declared');
 
 INSERT INTO audit_events

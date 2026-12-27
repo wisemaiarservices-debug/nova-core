@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
+// Keep this synthetic window finite and relative to the test run.
+const fixtureEpoch = Date.now();
+const fixtureDay = days => new Date(fixtureEpoch + days * 86400000).toISOString();
 const args = [
   "--yes", "wrangler@4.13.2", "d1", "execute", "DB", "--local",
   "--config", "wrangler.d1-test.toml", "--persist-to", "./.wrangler-d1-test",
@@ -68,7 +71,7 @@ execute("seed isolated observation capability guard source and calibration fixtu
    laboratory_name,certificate_evidence_id,reference_value,as_found_value,as_left_value,uncertainty,
    notes,registered_by_subject)
   VALUES ('cal-http-guard','tenant-http-a','site-http-a','asset-http-grant','sensor-http-guard',
-    'ec','dS/m','CI guard reference method','2026-01-01T00:00:00Z','2027-01-01T00:00:00Z',
+    'ec','dS/m','CI guard reference method','${fixtureDay(-30)}','${fixtureDay(30)}',
     'CI fixture laboratory','lab-http-calibration',1.5,1.6,1.5,0.01,
     'Synthetic CI fixture only','ci-human-subject');
   INSERT INTO sensor_calibration_events
@@ -165,7 +168,7 @@ expectRejected("future observation outside approved skew is denied",
 execute("calibrated_at is inclusive at the observation instant",
   observation("obs-capability-guard-cal-start-boundary","ci-capability-guard-cal-start-boundary",
     "capability-http-guard-cal",
-    { asset: "'asset-http-grant'", observed: "'2026-01-01T00:00:00Z'" }));
+    { asset: "'asset-http-grant'", observed: `'${fixtureDay(-30)}'` }));
 
 execute("calibration revocation event is appended",
   `INSERT INTO sensor_calibration_verification_events
@@ -186,7 +189,7 @@ execute("seed calibration ending exactly at the observation boundary", `
    laboratory_name,certificate_evidence_id,reference_value,as_found_value,as_left_value,uncertainty,
    notes,registered_by_subject)
   VALUES ('cal-http-guard-boundary','tenant-http-a','site-http-a','asset-http-grant','sensor-http-guard',
-    'ec','dS/m','CI exclusive validity boundary','2026-01-01T00:00:00Z','2026-11-20T12:00:00Z',
+    'ec','dS/m','CI exclusive validity boundary','${fixtureDay(-30)}','${fixtureDay(-2)}',
     'CI fixture laboratory','lab-http-calibration',1.5,1.6,1.5,0.01,
     'Synthetic CI boundary fixture only','ci-human-subject');
   INSERT INTO sensor_calibration_events
@@ -202,7 +205,7 @@ execute("seed calibration ending exactly at the observation boundary", `
 expectRejected("calibration valid_until is exclusive at the observation instant",
   observation("obs-capability-guard-cal-boundary","ci-capability-guard-cal-boundary",
     "capability-http-guard-cal",
-    { asset: "'asset-http-grant'", observed: "'2026-11-20T12:00:00Z'" }));
+    { asset: "'asset-http-grant'", observed: `'${fixtureDay(-2)}'` }));
 
 execute("mapping revocation event is appended",
   `INSERT INTO sensor_source_mapping_events
@@ -213,7 +216,7 @@ execute("mapping revocation event is appended",
 expectRejected("revoked source-to-sensor mapping cannot authorize a new observation",
   observation("obs-capability-guard-revoked-mapping","ci-capability-guard-revoked-mapping",
     "capability-http-guard-cal",
-    { asset: "'asset-http-grant'", observed: "'2026-11-19T12:00:00Z'" }));
+    { asset: "'asset-http-grant'", observed: `'${fixtureDay(-3)}'` }));
 
 execute("capability revocation event is appended",
   `INSERT INTO source_capability_events
